@@ -259,10 +259,11 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
 {avoid_block}
 
 {adaptation_block}STRICT REQUIREMENTS:
+0. **STRICT CHANNEL NICHE LOCK**: The selected topic MUST belong 100% to **{channel.display_name}** ({channel.niche_description}). NEVER write about insects, animals, or unrelated biology on a Physics, Chemistry, Earth Science, or Astronomy channel.
 1. **Calm Zack-D Pacing (~22–27 seconds total)**: STRICTLY **56 to 72 words TOTAL** across all beats (~4–6 words per beat). NEVER exceed 76 words and NEVER write fewer than 48 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
 {hook_rule}
 3. **Chronological Cause-and-Effect Micro-Story**:
-   - Tell one complete chronological micro-story (**Setup → Escalation → Surprising Real Mechanism → Clean Payoff**) where every sentence advances the physical action (`"When a killer ant slips inside..."`, `"Within seconds..."`, `"Instead of dying..."`).
+   - Tell one complete chronological micro-story (**Setup → Escalation → Surprising Real Mechanism → Clean Payoff**) where every sentence advances the physical action (`"When droplets hit superheated steel..."`, `"Within milliseconds..."`, `"Instead of boiling away..."`).
    - Around Beat 7 (~second 11), deliver a clear turning-point twist (`"But once it..."`, `"Instead, pressure forces..."`, `"That triggers..."`). End Beats 12–14 with an unforgettable scientific payoff—NOT "don't forget to subscribe" or vague filler.
 4. **12 to 14 Rapid Visual Beats WITH EXPRESSIVE INTONATION & SMOOTH SPEECH**:
    - **EXPRESSIVE INTONATION & SMOOTH SPEECH RULE**: Write the entire script as **4 to 6 vivid, conversational sentences** with natural punctuation so our AI narrator sounds deeply expressive like `Grova_365` / `Zack D. Films` (NOT flat or monotone!):
@@ -299,8 +300,8 @@ Return ONLY valid JSON matching this exact schema:
   "comment_prompt": "Short friendly curiosity question for viewers",
   "topic_fallback_queries": ["scientific backup query 1", "scientific backup query 2", "..."],
   "beats": [
-    {{"narration": "When a rogue ant slips inside", "search_query": "army ant colony macro"}},
-    {{"narration": "another colony's underground nest,", "search_query": "ant nest soil macro"}},
+    {{"narration": "Opening hook clause with vivid action", "search_query": "concrete scientific object or phenomenon"}},
+    {{"narration": "immediate escalation clause,", "search_query": "specific mechanism or habitat shot"}},
     ...
   ]
 }}
