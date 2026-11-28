@@ -633,9 +633,9 @@ class VideoEditor:
             "eq=contrast=1.06:saturation=1.28:brightness=0.02:gamma=1.02",
         ])
 
-        # Cinematic color pop + sharpness + 1080x1920 framing so every clip looks crisp & vibrant
+        # Cinematic color pop + sharpness + Lanczos 1080x1920 framing so every clip looks crisp & vibrant
         vf_scale = (
-            "scale=1080:1920:force_original_aspect_ratio=increase,"
+            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop=1080:1920,{color_eq},"
             "unsharp=5:5:0.75:3:3:0.35,fps=30,format=yuv420p"
         )
