@@ -223,9 +223,9 @@ class MediaFetcher:
                 mime = info.get("mime", "")
                 w = info.get("width") or 0
                 h = info.get("height") or 0
-                if url and mime in ("image/jpeg", "image/png") and w >= 950 and h >= 680:
-                    # Reward high-resolution & vertical/square framing so 9:16 renders stay razor-sharp
-                    res_bonus = 3 if (w >= 1600 and h >= 1100) else 0
+                if url and mime in ("image/jpeg", "image/png") and w >= 720 and h >= 540:
+                    # Smart 2-tier quality ranking: crisp >= 1600px/1000px wins first without starving niche topics
+                    res_bonus = 4 if (w >= 1600 and h >= 1100) else (2 if (w >= 1000 and h >= 750) else 0)
                     aspect_bonus = 2 if (h / max(w, 1) >= 0.75) else 0
                     scored.append((score + res_bonus + aspect_bonus, f"wmimg_{page_id}", url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
@@ -276,12 +276,13 @@ class MediaFetcher:
                     continue
                 w = chosen.get("width") or 0
                 h = chosen.get("height") or 0
-                if w < 900 or h < 650:
+                if w < 720 or h < 540:
                     continue
                 score = _relevance_score(f"{title_lower} {low_url}", query_terms)
                 if query_terms and score == 0:
                     continue
-                scored.append((score, f"wpimg_{page_id}", url))
+                res_bonus = 4 if (w >= 1600 and h >= 1100) else (2 if (w >= 1000 and h >= 750) else 0)
+                scored.append((score + res_bonus, f"wpimg_{page_id}", url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
             return [(vid, url) for _, vid, url in scored[:6]]
         except Exception as exc:
@@ -316,7 +317,7 @@ class MediaFetcher:
                 dims = ph.get("original_dimensions") or {}
                 w = dims.get("width") or 0
                 h = dims.get("height") or 0
-                if w and h and (w < 900 or h < 650):
+                if w and h and (w < 720 or h < 540):
                     continue
                 raw_url = str(ph.get("url") or "")
                 if not raw_url:
@@ -325,7 +326,8 @@ class MediaFetcher:
                 species_txt = f"{obs.get('species_guess') or ''} {(obs.get('taxon') or {}).get('name') or ''}"
                 if not _is_safe_text(species_txt, allow_animations=False):
                     continue
-                score = _relevance_score(species_txt, query_terms) + 2
+                res_bonus = 4 if (w >= 1600 and h >= 1100) else (2 if (w >= 1000 and h >= 750) else 1)
+                score = _relevance_score(species_txt, query_terms) + res_bonus
                 scored.append((score, f"inat_{obs_id}", large_url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
             for _, vid, url in scored[:6]:
@@ -393,7 +395,7 @@ class MediaFetcher:
                     continue
                 w = item.get("width") or 0
                 h = item.get("height") or 0
-                if w < 1000 or h < 750:
+                if w < 720 or h < 540:
                     continue
                 raw_url = str(item.get("url") or "")
                 thumb_url = str(item.get("thumbnail") or "")
@@ -407,7 +409,8 @@ class MediaFetcher:
                 score = _relevance_score(title, query_terms)
                 if query_terms and score == 0:
                     continue
-                scored.append((score, str(oid), img_url))
+                res_bonus = 4 if (w >= 1600 and h >= 1100) else (2 if (w >= 1000 and h >= 750) else 0)
+                scored.append((score + res_bonus, str(oid), img_url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
             return [(f"ov_{oid}", img_url) for _, oid, img_url in scored[:8]]
         except Exception as exc:
