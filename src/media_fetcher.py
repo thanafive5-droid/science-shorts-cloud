@@ -148,7 +148,7 @@ class MediaFetcher:
             return []
 
     async def _search_wikimedia(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
-        """Search Wikimedia Commons for diverse real science/nature videos (AI-verified before use)."""
+        """Search Wikimedia Commons for diverse real science/nature videos (.mp4, .webm, .ogv)."""
         try:
             resp = await client.get(
                 "https://commons.wikimedia.org/w/api.php",
@@ -158,9 +158,9 @@ class MediaFetcher:
                     "generator": "search",
                     "gsrnamespace": "6",
                     "gsrsearch": f"filetype:video {query}",
-                    "gsrlimit": "12",
+                    "gsrlimit": "24",
                     "prop": "videoinfo",
-                    "viprop": "url|mime|size",
+                    "viprop": "url|mime|size|duration",
                     "format": "json",
                 },
                 timeout=12.0,
@@ -169,6 +169,7 @@ class MediaFetcher:
             pages = resp.json().get("query", {}).get("pages", {})
             scored: list[tuple[int, str, str]] = []
             query_terms = [t.lower() for t in query.split() if len(t) > 2]
+            allowed_mimes = ("video/webm", "video/mp4", "video/ogg", "application/ogg")
             for page_id, page in pages.items():
                 title_lower = str(page.get("title", "")).lower()
                 if not _is_safe_text(title_lower):
@@ -178,15 +179,44 @@ class MediaFetcher:
                     continue
                 info = (page.get("videoinfo") or [{}])[0]
                 url = info.get("url")
-                mime = info.get("mime", "")
+                mime = str(info.get("mime", "")).lower()
                 size = info.get("size") or 0
-                if url and mime in ("video/webm", "video/mp4") and 150_000 < size < 38_000_000:
+                raw_dur = info.get("duration")
+                if raw_dur is not None:
+                    try:
+                        if float(raw_dur) < 2.0:
+                            continue
+                    except (TypeError, ValueError):
+                        pass
+                if url and mime in allowed_mimes and 100_000 < size < 45_000_000:
                     scored.append((score, f"wm_{page_id}", url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
-            return [(vid, url) for _, vid, url in scored[:6]]
+            return [(vid, url) for _, vid, url in scored[:10]]
         except Exception as exc:
             logger.warning("Wikimedia search failed for '%s': %s", query, exc)
             return []
+
+    async def _search_wikimedia_videos_smart(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        used_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        """Search Wikimedia videos with exact query and automatically broaden to 2 core nouns when sparse."""
+        results: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for vid, url in await self._search_wikimedia(client, query):
+            if vid not in used_ids and vid not in seen:
+                seen.add(vid)
+                results.append((vid, url))
+        if len(results) < 3:
+            broad_q = _simplify_query(query, max_terms=2)
+            if broad_q and broad_q.lower() != query.strip().lower():
+                for vid, url in await self._search_wikimedia(client, broad_q):
+                    if vid not in used_ids and vid not in seen:
+                        seen.add(vid)
+                        results.append((vid, url))
+        return results
 
     async def _search_wikimedia_photos(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search Wikimedia Commons for high-resolution (2400px+), sharp, topic-relevant scientific photos."""
@@ -572,10 +602,22 @@ class MediaFetcher:
         max_nasa = 0 if nasa_ratio <= 0 else max(1, round(len(working_queries) * nasa_ratio))
         nasa_count = 0
 
-        # Batched Vision-verified passes anchored to video_topic:
-        #   attempt 0: exact query (videos + photos)
-        #   attempt 1: exact query (Wikimedia + Wikipedia + Openverse sharp photos)
-        #   attempt 2: simplified concrete noun query (videos + photos)
+        # Batched Vision-verified passes anchored to video_topic (targeting 50%-100% real videos, 0%-50% photos):
+        #   attempt 0: exact query (videos_only=True — real moving footage first)
+        #   attempt 1: broadened 2-noun / topic fallback query (videos_only=True — push real video >= 50-100%)
+        #   attempt 2: exact query (real videos + crisp interleaved science photos for remaining beats)
+        video_exts = {".mp4", ".webm", ".ogv", ".ogg", ".mov", ".mkv"}
+
+        def _ext_from_url(u: str) -> str:
+            low_u = u.lower().split("?")[0]
+            if any(k in low_u for k in (".jpg", ".jpeg", ".png", ".webp")):
+                return ".jpg"
+            if low_u.endswith(".ogv") or low_u.endswith(".ogg") or ".ogv" in low_u or ".ogg" in low_u:
+                return ".ogv"
+            if ".webm" in low_u:
+                return ".webm"
+            return ".mp4"
+
         chosen: list[Optional[tuple[Path, bool, str, bool]]] = [None] * len(working_queries)
         async with httpx.AsyncClient() as client:
             for attempt in range(3):
@@ -584,11 +626,20 @@ class MediaFetcher:
                     break
 
                 batch_downloads: list[tuple[int, Path, str, bool, str]] = []
+                videos_only = attempt in (0, 1)
                 for idx in pending_indices:
                     raw_q = working_queries[idx]
                     safe_q = raw_q if _is_safe_text(raw_q, allow_animations=allow_animations) else fallback_query
-                    photos_only = attempt == 1
-                    search_q = _simplify_query(safe_q) if attempt == 2 else safe_q
+                    if attempt == 1:
+                        simple_q = _simplify_query(safe_q, max_terms=2)
+                        if simple_q.lower() != safe_q.lower():
+                            search_q = simple_q
+                        elif extra_pool:
+                            search_q = extra_pool[idx % len(extra_pool)]
+                        else:
+                            search_q = simple_q
+                    else:
+                        search_q = safe_q
                     prefer_nasa = nasa_ratio >= 0.4 and (idx % 2 == 0) and (nasa_count < max_nasa)
                     allow_nasa = nasa_count < max_nasa
                     cands = await self._collect_candidates(
@@ -598,13 +649,13 @@ class MediaFetcher:
                         allow_nasa=allow_nasa,
                         prefer_nasa=prefer_nasa,
                         allow_animations=allow_animations,
-                        include_photos=True,
-                        photos_only=photos_only,
+                        include_photos=(not videos_only),
+                        photos_only=False,
+                        videos_only=videos_only,
                     )
                     for vid, url, is_nasa in cands:
                         used_ids.add(vid)
-                        low_u = url.lower()
-                        ext = ".jpg" if any(k in low_u for k in (".jpg", ".jpeg", ".png")) else (".webm" if ".webm" in low_u else ".mp4")
+                        ext = _ext_from_url(url)
                         temp_path = output_dir / f"cand_{attempt}_{idx:02d}_{vid}{ext}"
                         try:
                             await self._download_file(client, url, temp_path)
@@ -690,6 +741,9 @@ class MediaFetcher:
                     if not any(c is None for c in chosen):
                         break
                     fb_downloads: list[tuple[int, Path, str, str]] = []
+                    ready_items = [c for c in chosen if c is not None]
+                    cur_vid_cnt = sum(1 for p, _, _, _ in ready_items if p.suffix.lower() in video_exts)
+                    need_more_video = (not ready_items) or (cur_vid_cnt * 2 < len(ready_items))
                     for idx, item in enumerate(chosen):
                         if item is not None:
                             continue
@@ -697,21 +751,33 @@ class MediaFetcher:
                         rotated_queries = fb_pool[offset:] + fb_pool[:offset]
                         downloaded_fb = False
                         for fb_q in rotated_queries:
+                            wm_vid_cands = await self._search_wikimedia_videos_smart(client, fb_q, used_ids)
+                            arch_cands = [
+                                (v, u) for v, u in await self._search_archive(client, fb_q) if v not in used_ids
+                            ]
+                            video_cands = [*wm_vid_cands, *arch_cands]
                             wm_cands = await self._search_wikimedia_photos(client, fb_q)
                             wp_cands = await self._search_wikipedia_images(client, fb_q)
                             inat_cands = await self._search_inaturalist_photos(client, fb_q)
                             ov_cands = await self._search_openverse_photos(client, fb_q)
-                            for vid, url in [*wm_cands, *wp_cands, *inat_cands, *ov_cands]:
+                            photo_cands = [*wm_cands, *wp_cands, *inat_cands, *ov_cands]
+                            cand_stream = (
+                                [*video_cands, *photo_cands]
+                                if need_more_video
+                                else [*wm_vid_cands, *photo_cands, *arch_cands]
+                            )
+                            for vid, url in cand_stream:
                                 if vid not in used_ids:
                                     used_ids.add(vid)
-                                    temp_path = output_dir / f"fb_{stage_name}_{fb_attempt}_{idx:02d}_{vid}.jpg"
+                                    ext = _ext_from_url(url)
+                                    temp_path = output_dir / f"fb_{stage_name}_{fb_attempt}_{idx:02d}_{vid}{ext}"
                                     try:
                                         await self._download_file(client, url, temp_path)
                                         fb_downloads.append((idx, temp_path, fb_q, vid))
                                         downloaded_fb = True
                                         break
                                     except Exception as exc:
-                                        logger.warning("Fallback photo download failed for %s: %s", vid, exc)
+                                        logger.warning("Fallback media download failed for %s: %s", vid, exc)
                                         temp_path.unlink(missing_ok=True)
                             if downloaded_fb:
                                 break
@@ -730,21 +796,31 @@ class MediaFetcher:
 
                         for (idx, temp_path, fb_q, vid), (ok, reason) in zip(fb_downloads, fb_verdicts):
                             if ok:
-                                final_path = output_dir / f"raw_{idx:02d}.jpg"
+                                final_path = output_dir / f"raw_{idx:02d}{temp_path.suffix}"
                                 temp_path.replace(final_path)
                                 chosen[idx] = (final_path, False, vid, False)
                             else:
-                                logger.warning("REJECTED %s fallback photo %s for '%s': %s", stage_name, vid, fb_q, reason)
+                                logger.warning("REJECTED %s fallback clip %s for '%s': %s", stage_name, vid, fb_q, reason)
                                 temp_path.unlink(missing_ok=True)
 
-        # Beat 0 (Cover / Opening Hook) protection: promote first primary topic-matched clip to position 0
+        # Beat 0 (Cover / Opening Hook) protection: prefer a primary real video at position 0, else first primary clip
         ordered_items = [item for item in chosen if item is not None]
-        if ordered_items and not ordered_items[0][3]:
-            for pos, item in enumerate(ordered_items):
-                if item[3]:
-                    ordered_items.insert(0, ordered_items.pop(pos))
-                    logger.info("Promoted primary topic-matched clip %s to Beat 0 (cover frame).", item[2])
-                    break
+        if ordered_items:
+            first_is_primary_video = ordered_items[0][3] and (ordered_items[0][0].suffix.lower() in video_exts)
+            if not first_is_primary_video:
+                best_pos: Optional[int] = None
+                for pos, item in enumerate(ordered_items):
+                    if item[3] and (item[0].suffix.lower() in video_exts):
+                        best_pos = pos
+                        break
+                if best_pos is None and not ordered_items[0][3]:
+                    for pos, item in enumerate(ordered_items):
+                        if item[3]:
+                            best_pos = pos
+                            break
+                if best_pos is not None and best_pos != 0:
+                    ordered_items.insert(0, ordered_items.pop(best_pos))
+                    logger.info("Promoted %s to Beat 0 (cover frame).", ordered_items[0][2])
 
         # Strict zero-duplicate enforcement: drop unfilled beats rather than ever reusing a clip
         downloaded: list[Path] = []
@@ -767,11 +843,18 @@ class MediaFetcher:
 
         assert len(downloaded) == len(set(downloaded))
         assert len(newly_used_ids) == len(set(newly_used_ids))
+        total_cnt = len(downloaded)
+        video_cnt = sum(1 for p in downloaded if p.suffix.lower() in video_exts)
+        photo_cnt = total_cnt - video_cnt
         logger.info(
-            "Downloaded %d unique AI-verified visuals (%d NASA / %d diverse non-NASA, skipped %d past clips)",
-            len(downloaded),
+            "Downloaded %d unique AI-verified visuals: %d real videos (%.0f%%) / %d crisp photos (%.0f%%) [%d NASA / %d non-NASA, skipped %d past clips]",
+            total_cnt,
+            video_cnt,
+            (100.0 * video_cnt / total_cnt) if total_cnt else 0.0,
+            photo_cnt,
+            (100.0 * photo_cnt / total_cnt) if total_cnt else 0.0,
             nasa_count,
-            len(downloaded) - nasa_count,
+            total_cnt - nasa_count,
             len(previously_used_ids or ()),
         )
         return downloaded, newly_used_ids
@@ -786,9 +869,10 @@ class MediaFetcher:
         allow_animations: bool = True,
         include_photos: bool = True,
         photos_only: bool = False,
+        videos_only: bool = False,
     ) -> list[tuple[str, str, bool]]:
-        """Return prioritized list of (vid, url, is_nasa) including real videos + sharp topic photos."""
-        if photos_only:
+        """Return prioritized list of (vid, url, is_nasa): real videos first, then interleaved crisp science photos."""
+        if photos_only and not videos_only:
             wm = [(v, u, False) for v, u in await self._search_wikimedia_photos(client, query) if v not in used_ids]
             wp = [(v, u, False) for v, u in await self._search_wikipedia_images(client, query) if v not in used_ids]
             inat = [(v, u, False) for v, u in await self._search_inaturalist_photos(client, query) if v not in used_ids]
@@ -830,7 +914,7 @@ class MediaFetcher:
             if vid not in used_ids:
                 non_nasa.append((vid, url, False))
 
-        for vid, url in await self._search_wikimedia(client, query):
+        for vid, url in await self._search_wikimedia_videos_smart(client, query, used_ids):
             if vid not in used_ids:
                 non_nasa.append((vid, url, False))
 
@@ -838,25 +922,27 @@ class MediaFetcher:
             if vid not in used_ids:
                 non_nasa.append((vid, url, False))
 
-        if include_photos:
-            for vid, url in await self._search_wikimedia_photos(client, query):
-                if vid not in used_ids:
-                    non_nasa.append((vid, url, False))
-            for vid, url in await self._search_wikipedia_images(client, query):
-                if vid not in used_ids:
-                    non_nasa.append((vid, url, False))
-            for vid, url in await self._search_inaturalist_photos(client, query):
-                if vid not in used_ids:
-                    non_nasa.append((vid, url, False))
-            for vid, url in await self._search_openverse_photos(client, query):
-                if vid not in used_ids:
-                    non_nasa.append((vid, url, False))
+        if include_photos and not videos_only:
+            wm = [(v, u, False) for v, u in await self._search_wikimedia_photos(client, query) if v not in used_ids]
+            wp = [(v, u, False) for v, u in await self._search_wikipedia_images(client, query) if v not in used_ids]
+            inat = [(v, u, False) for v, u in await self._search_inaturalist_photos(client, query) if v not in used_ids]
+            ov = [(v, u, False) for v, u in await self._search_openverse_photos(client, query) if v not in used_ids]
+            max_len = max(len(wm), len(wp), len(inat), len(ov), 0)
+            for k in range(max_len):
+                if k < len(wm):
+                    non_nasa.append(wm[k])
+                if k < len(wp):
+                    non_nasa.append(wp[k])
+                if k < len(inat):
+                    non_nasa.append(inat[k])
+                if k < len(ov):
+                    non_nasa.append(ov[k])
 
         if allow_nasa:
             for vid, url in await self._search_nasa(client, query):
                 if vid not in used_ids:
                     nasa_list.append((vid, url, True))
-            if include_photos:
+            if include_photos and not videos_only:
                 for vid, url in await self._search_nasa_images(client, query):
                     if vid not in used_ids:
                         nasa_list.append((vid, url, True))
