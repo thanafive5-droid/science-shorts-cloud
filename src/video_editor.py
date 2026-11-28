@@ -362,9 +362,13 @@ def _generate_ambient_bgm(
 
 
 def _generate_sfx_track(
-    cut_durations: list[float], total_dur: float, wav_path: Path
+    cut_durations: list[float],
+    total_dur: float,
+    wav_path: Path,
+    twist_sec: float = 0.0,
+    payoff_sec: float = 0.0,
 ) -> Path:
-    """Synthesize Zack-D-style micro sound effects (pops, air whooshes, twist riser) synced to cut_durations."""
+    """Synthesize punchy Grova/Zack-D-style Shorts SFX (bubble pops, crisp swipes, twist riser/boom, payoff chime)."""
     import random
 
     sample_rate = 24000
@@ -373,7 +377,7 @@ def _generate_sfx_track(
     two_pi = 2.0 * math.pi
     rng = random.Random(random.SystemRandom().randrange(1, 1_000_000))
 
-    def _add_pop(t_sec: float, freq_start: float = 520.0, freq_end: float = 160.0, dur_s: float = 0.055, amp: float = 0.36) -> None:
+    def _add_bubble_pop(t_sec: float, f0: float = 240.0, f1: float = 720.0, dur_s: float = 0.065, amp: float = 0.42) -> None:
         start_i = max(0, int(t_sec * sample_rate))
         n = int(dur_s * sample_rate)
         for k in range(n):
@@ -381,79 +385,113 @@ def _generate_sfx_track(
             if idx >= total_samples:
                 break
             lt = k / sample_rate
-            f = freq_end + (freq_start - freq_end) * math.exp(-48.0 * lt)
-            env = math.sin(math.pi * min(1.0, k / max(1, int(0.008 * sample_rate)))) if k < int(0.008 * sample_rate) else math.exp(-42.0 * lt)
+            pos = lt / dur_s
+            f = f0 + (f1 - f0) * (pos ** 0.65)
+            env = (min(1.0, lt / 0.006) * math.exp(-26.0 * lt))
             buf_f[idx] += math.sin(two_pi * f * lt) * env * amp
 
-    def _add_whoosh(t_center: float, dur_s: float = 0.19, amp: float = 0.24) -> None:
+    def _add_snap_click(t_sec: float, amp: float = 0.36) -> None:
+        start_i = max(0, int(t_sec * sample_rate))
+        n = int(0.032 * sample_rate)
+        for k in range(n):
+            idx = start_i + k
+            if idx >= total_samples:
+                break
+            lt = k / sample_rate
+            env = math.exp(-125.0 * lt)
+            tone = math.sin(two_pi * 1350.0 * lt) * 0.65 + rng.uniform(-1.0, 1.0) * 0.35
+            buf_f[idx] += tone * env * amp
+
+    def _add_whoosh(t_center: float, dur_s: float = 0.21, amp: float = 0.32) -> None:
         start_i = int((t_center - dur_s * 0.5) * sample_rate)
         n = int(dur_s * sample_rate)
-        lp = 0.0
+        lp1 = 0.0
+        lp2 = 0.0
         for k in range(n):
             idx = start_i + k
             if idx < 0 or idx >= total_samples:
                 continue
             pos = k / max(1, n - 1)
-            # Smooth bell-shaped air swell
-            env = math.sin(math.pi * pos) ** 1.6
+            env = math.sin(math.pi * pos) ** 1.4
             raw = rng.uniform(-1.0, 1.0)
-            # Sweep low-pass coefficient from darker -> airy -> darker
-            alpha = 0.08 + 0.26 * env
-            lp = lp + alpha * (raw - lp)
-            buf_f[idx] += lp * env * amp
+            # Band-shaped bright air swipe (subtract slow LP from fast LP so mid-high air pops clearly on phone speakers)
+            lp1 = lp1 + (0.28 + 0.35 * env) * (raw - lp1)
+            lp2 = lp2 + 0.07 * (raw - lp2)
+            air = (lp1 - lp2) + math.sin(two_pi * (280.0 + 420.0 * pos) * (k / sample_rate)) * 0.12
+            buf_f[idx] += air * env * amp
 
-    def _add_thud(t_sec: float, amp: float = 0.42) -> None:
+    def _add_impact_boom(t_sec: float, amp: float = 0.55) -> None:
         start_i = max(0, int(t_sec * sample_rate))
-        n = int(0.24 * sample_rate)
+        n = int(0.32 * sample_rate)
         for k in range(n):
             idx = start_i + k
             if idx >= total_samples:
                 break
             lt = k / sample_rate
-            f = 46.0 + 115.0 * math.exp(-26.0 * lt)
-            env = math.exp(-12.5 * lt)
-            buf_f[idx] += math.sin(two_pi * f * lt) * env * amp
+            f = 42.0 + 130.0 * math.exp(-24.0 * lt)
+            env = math.exp(-9.5 * lt)
+            transient = rng.uniform(-1.0, 1.0) * math.exp(-75.0 * lt) * 0.25
+            buf_f[idx] += (math.sin(two_pi * f * lt) + transient) * env * amp
 
-    def _add_riser(t_end: float, dur_s: float = 0.42, amp: float = 0.22) -> None:
+    def _add_riser(t_end: float, dur_s: float = 0.45, amp: float = 0.28) -> None:
         start_i = int((t_end - dur_s) * sample_rate)
         n = int(dur_s * sample_rate)
-        lp = 0.0
+        lp1 = 0.0
         for k in range(n):
             idx = start_i + k
             if idx < 0 or idx >= total_samples:
                 continue
             pos = k / max(1, n - 1)
-            env = (pos ** 2.2)
+            env = pos ** 2.0
             raw = rng.uniform(-1.0, 1.0)
-            lp = lp + (0.12 + 0.30 * pos) * (raw - lp)
-            shimmer = math.sin(two_pi * (240.0 + 480.0 * pos) * (k / sample_rate)) * 0.35
-            buf_f[idx] += (lp * 0.8 + shimmer) * env * amp
+            lp1 = lp1 + (0.18 + 0.38 * pos) * (raw - lp1)
+            shimmer = math.sin(two_pi * (220.0 + 620.0 * pos) * (k / sample_rate)) * 0.35
+            buf_f[idx] += (lp1 * 0.75 + shimmer) * env * amp
 
-    # Compute exact cut timestamps
+    def _add_payoff_chime(t_sec: float, amp: float = 0.26) -> None:
+        start_i = max(0, int(t_sec * sample_rate))
+        n = int(0.38 * sample_rate)
+        for k in range(n):
+            idx = start_i + k
+            if idx >= total_samples:
+                break
+            lt = k / sample_rate
+            env = min(1.0, lt / 0.008) * math.exp(-8.5 * lt)
+            chord = (
+                math.sin(two_pi * 880.0 * lt) * 0.50
+                + math.sin(two_pi * 1318.5 * lt) * 0.35
+                + math.sin(two_pi * 1760.0 * lt) * 0.22
+            )
+            buf_f[idx] += chord * env * amp
+
     cut_times: list[float] = []
     acc = 0.0
     for d in cut_durations[:-1]:
         acc += d
         cut_times.append(acc)
 
-    # Opening hook attention pop + subtle swish at 0.0s
-    _add_pop(0.02, freq_start=580.0, freq_end=150.0, dur_s=0.06, amp=0.38)
-    _add_whoosh(0.09, dur_s=0.16, amp=0.18)
+    # Frame-1 opening attention hook (bloop pop + crisp air swipe)
+    _add_bubble_pop(0.02, f0=220.0, f1=760.0, dur_s=0.07, amp=0.45)
+    _add_whoosh(0.11, dur_s=0.18, amp=0.25)
 
-    twist_idx = max(1, int(len(cut_times) * 0.55)) if cut_times else -1
     for c_idx, ct in enumerate(cut_times):
-        if c_idx == twist_idx:
-            # Dramatic narrative pivot: rising tension air swell -> crisp cinematic thud right on cut
-            _add_riser(ct, dur_s=0.40, amp=0.22)
-            _add_thud(ct, amp=0.44)
-        elif c_idx == len(cut_times) - 1:
-            # Final payoff transition
-            _add_whoosh(ct, dur_s=0.18, amp=0.22)
-            _add_pop(ct, freq_start=720.0, freq_end=320.0, dur_s=0.055, amp=0.28)
-        elif c_idx % 2 == 0:
-            _add_whoosh(ct, dur_s=0.17, amp=0.21)
+        if c_idx % 3 == 0:
+            _add_whoosh(ct, dur_s=0.19, amp=0.28)
+        elif c_idx % 3 == 1:
+            _add_bubble_pop(ct, f0=260.0, f1=680.0, dur_s=0.055, amp=0.34)
         else:
-            _add_pop(ct, freq_start=480.0, freq_end=190.0, dur_s=0.045, amp=0.26)
+            _add_snap_click(ct, amp=0.34)
+
+    # Synced dramatic riser + impact boom right at narrative twist (or ~55% cut fallback)
+    eff_twist = twist_sec if twist_sec > 1.5 else (cut_times[max(0, int(len(cut_times) * 0.55))] if cut_times else 0.0)
+    if eff_twist > 1.2:
+        _add_riser(eff_twist, dur_s=0.45, amp=0.28)
+        _add_impact_boom(eff_twist, amp=0.55)
+
+    # Synced bright glassy chime right at final payoff sentence (or final cut fallback)
+    eff_payoff = payoff_sec if payoff_sec > 2.0 else (cut_times[-1] if cut_times else 0.0)
+    if eff_payoff > 2.0:
+        _add_payoff_chime(eff_payoff, amp=0.26)
 
     out_arr = array.array("h")
     for v in buf_f:
@@ -708,7 +746,13 @@ class VideoEditor:
         ass_path = build_ass_subtitles(tts_result.words, work_dir / "captions.ass")
         ass_escaped = ass_path.as_posix().replace(":", "\\:")
         bgm_path = _generate_ambient_bgm(total_dur, work_dir / "bgm.wav", mood=bgm_mood)
-        sfx_path = _generate_sfx_track(cut_durations, total_dur, work_dir / "sfx.wav")
+        sfx_path = _generate_sfx_track(
+            cut_durations,
+            total_dur,
+            work_dir / "sfx.wav",
+            twist_sec=getattr(tts_result, "twist_sec", 0.0),
+            payoff_sec=getattr(tts_result, "payoff_sec", 0.0),
+        )
 
         audio_filter = (
             "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,"
@@ -717,7 +761,7 @@ class VideoEditor:
             "volume=1.10,asplit=2[vo_mix][vo_sc];"
             f"[2:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,lowpass=f=6500,volume={bgm_volume:.2f}[bgm_raw];"
             "[bgm_raw][vo_sc]sidechaincompress=threshold=0.04:ratio=3.8:attack=22:release=260[bgm_ducked];"
-            "[3:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.26[sfx_clean];"
+            "[3:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.46[sfx_clean];"
             "[vo_mix][bgm_ducked][sfx_clean]amix=inputs=3:duration=first:normalize=0:dropout_transition=2,"
             "alimiter=limit=0.92:attack=5:release=60[aout]"
         )
