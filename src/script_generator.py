@@ -264,8 +264,12 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
 3. **Chronological Cause-and-Effect Micro-Story**:
    - Tell one complete chronological micro-story (**Setup → Escalation → Surprising Real Mechanism → Clean Payoff**) where every sentence advances the physical action (`"When a killer ant slips inside..."`, `"Within seconds..."`, `"Instead of dying..."`).
    - Around Beat 7 (~second 11), deliver a clear turning-point twist (`"But once it..."`, `"Instead, pressure forces..."`, `"That triggers..."`). End Beats 12–14 with an unforgettable scientific payoff—NOT "don't forget to subscribe" or vague filler.
-4. **12 to 14 Rapid Visual Beats WITH SMOOTH CONTINUOUS SPEECH**:
-   - **SMOOTH CONTINUOUS SPEECH RULE**: Write the entire script as **4 to 6 calm, smooth, naturally connected sentences** flowing across the **12 to 14 beats**. Do **NOT** put a period (`.`) at the end of every beat! Let each natural sentence flow across 2–3 visual cuts, and NEVER use em-dashes (`—`) or ellipses (`...`).
+4. **12 to 14 Rapid Visual Beats WITH EXPRESSIVE INTONATION & SMOOTH SPEECH**:
+   - **EXPRESSIVE INTONATION & SMOOTH SPEECH RULE**: Write the entire script as **4 to 6 vivid, conversational sentences** with natural punctuation so our AI narrator sounds deeply expressive like `Grova_365` / `Zack D. Films` (NOT flat or monotone!):
+     - Start Sentence 1 as an intriguing curiosity hook or direct question (`?`).
+     - Place crisp commas (`, `) right before surprising contrast words so the voice naturally dips and emphasizes the twist.
+     - Break into a short dramatic twist sentence around Beat 7, and end Beats 12–14 with an unmistakable, memorable closer (`!` or punchy twist).
+     - NEVER put a period (`.`) at the end of every beat, NEVER use em-dashes (`—`), and NEVER use ellipses (`...`).
    - **DEADPAN-CURIOUS HUMAN TONE**: Sound like an intriguing, calm narrator explaining a crazy real mechanism plainly—zero forced excitement. STRICTLY BAN AI clichés: "mind-bending", "mind-blowing", "astonishing", "incredible", "jaw-dropping", "defies all logic", "defies reality", "believe it or not", "buckle up", "delve", "tapestry", "testament", "unravel", "imagine a world", "here's the crazy part", "secretly".
    - **SCIENTIFIC PHOTO SEARCH QUERIES (2–4 precise terms per beat)**: Every beat's `search_query` MUST use concrete **scientific species names, mineral/chemical names, apparatus, or unmistakable physical phenomena** so image APIs return sharp, unambiguous scientific photography—NEVER poetic fluff, vague metaphors, slides, diagrams, or people talking.
      - GOOD: `"Eciton army ant macro"`, `"Kangaroo joey pouch"`, `"Bismuth hopper crystal"`, `"Cherenkov blue radiation"`, `"Hydrothermal vent ocean"`, `"Volcano lava crater"`.
