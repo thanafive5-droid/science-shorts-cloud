@@ -4,6 +4,8 @@ import asyncio
 import logging
 import math
 import random
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Optional
 import httpx
@@ -13,6 +15,42 @@ from src.safety_filter import VisualSafetyFilter
 logger = logging.getLogger(__name__)
 
 USER_AGENT = "ScienceShortsCloud/1.0 (https://github.com)"
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _is_valid_media_file(path: Path) -> bool:
+    """Fast local integrity check so corrupt/CRC-broken .ogv files never reach Vision or FFmpeg trim."""
+    if not path.exists() or path.stat().st_size < 2000:
+        return False
+    if shutil.which("ffmpeg") is None:
+        return True
+    try:
+        if path.suffix.lower() in _IMAGE_EXTS:
+            proc = subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(path), "-f", "null", "-"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return proc.returncode == 0
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
+                "-i", str(path), "-t", "1.5", "-an", "-f", "null", "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        err_low = (proc.stderr or "").lower()
+        return (
+            proc.returncode == 0
+            and "crc mismatch" not in err_low
+            and "invalid data" not in err_low
+        )
+    except Exception:
+        return False
 
 # Strict safety + quality blocklist (zero NSFW, nudity, gore, violence, or talk/slide videos)
 BLOCKED_WORDS = (
@@ -567,6 +605,9 @@ class MediaFetcher:
                     f.write(chunk)
         return dest
 
+    def _validate_media_file(self, path: Path) -> bool:
+        return _is_valid_media_file(path)
+
     async def fetch_clips_for_beats(
         self,
         queries: list[str],
@@ -602,10 +643,9 @@ class MediaFetcher:
         max_nasa = 0 if nasa_ratio <= 0 else max(1, round(len(working_queries) * nasa_ratio))
         nasa_count = 0
 
-        # Batched Vision-verified passes anchored to video_topic (targeting 50%-100% real videos, 0%-50% photos):
-        #   attempt 0: exact query (videos_only=True — real moving footage first)
-        #   attempt 1: broadened 2-noun / topic fallback query (videos_only=True — push real video >= 50-100%)
-        #   attempt 2: exact query (real videos + crisp interleaved science photos for remaining beats)
+        # Unified Vision-verified pipeline (1-2 API calls total per Short, targeting 50%-100% real videos):
+        #   Pass 1: For every beat, find & locally validate 1 candidate (exact video -> 2-noun/fallback video -> video+photo), then run 1 check_batch
+        #   Pass 2: Only if any beats failed/rejected, run consolidated fallback (max 2 rounds -> at most 1-2 check_batch calls)
         video_exts = {".mp4", ".webm", ".ogv", ".ogg", ".mov", ".mkv"}
 
         def _ext_from_url(u: str) -> str:
@@ -620,28 +660,24 @@ class MediaFetcher:
 
         chosen: list[Optional[tuple[Path, bool, str, bool]]] = [None] * len(working_queries)
         async with httpx.AsyncClient() as client:
-            for attempt in range(3):
-                pending_indices = [i for i, c in enumerate(chosen) if c is None]
-                if not pending_indices:
-                    break
+            batch_downloads: list[tuple[int, Path, str, bool, str]] = []
+            for idx, raw_q in enumerate(working_queries):
+                safe_q = raw_q if _is_safe_text(raw_q, allow_animations=allow_animations) else fallback_query
+                simple_q = _simplify_query(safe_q, max_terms=2)
+                if simple_q.lower() == safe_q.lower():
+                    broad_q = extra_pool[idx % len(extra_pool)] if extra_pool else ""
+                else:
+                    broad_q = simple_q
 
-                batch_downloads: list[tuple[int, Path, str, bool, str]] = []
-                videos_only = attempt in (0, 1)
-                for idx in pending_indices:
-                    raw_q = working_queries[idx]
-                    safe_q = raw_q if _is_safe_text(raw_q, allow_animations=allow_animations) else fallback_query
-                    if attempt == 1:
-                        simple_q = _simplify_query(safe_q, max_terms=2)
-                        if simple_q.lower() != safe_q.lower():
-                            search_q = simple_q
-                        elif extra_pool:
-                            search_q = extra_pool[idx % len(extra_pool)]
-                        else:
-                            search_q = simple_q
-                    else:
-                        search_q = safe_q
-                    prefer_nasa = nasa_ratio >= 0.4 and (idx % 2 == 0) and (nasa_count < max_nasa)
-                    allow_nasa = nasa_count < max_nasa
+                search_specs: list[tuple[str, bool]] = [(safe_q, True)]
+                if broad_q and broad_q.lower() != safe_q.lower():
+                    search_specs.append((broad_q, True))
+                search_specs.append((safe_q, False))
+
+                prefer_nasa = nasa_ratio >= 0.4 and (idx % 2 == 0) and (nasa_count < max_nasa)
+                allow_nasa = nasa_count < max_nasa
+                picked = False
+                for search_q, videos_only in search_specs:
                     cands = await self._collect_candidates(
                         client,
                         search_q,
@@ -654,20 +690,28 @@ class MediaFetcher:
                         videos_only=videos_only,
                     )
                     for vid, url, is_nasa in cands:
+                        if vid in used_ids:
+                            continue
                         used_ids.add(vid)
                         ext = _ext_from_url(url)
-                        temp_path = output_dir / f"cand_{attempt}_{idx:02d}_{vid}{ext}"
+                        temp_path = output_dir / f"cand_p1_{idx:02d}_{vid}{ext}"
                         try:
                             await self._download_file(client, url, temp_path)
+                            ok_file = await asyncio.to_thread(self._validate_media_file, temp_path)
+                            if not ok_file:
+                                logger.warning("Discarding corrupt/unreadable candidate %s (%s)", vid, ext)
+                                temp_path.unlink(missing_ok=True)
+                                continue
                             batch_downloads.append((idx, temp_path, raw_q, is_nasa, vid))
+                            picked = True
                             break
                         except Exception as exc:
                             logger.warning("Download failed for %s: %s", vid, exc)
                             temp_path.unlink(missing_ok=True)
+                    if picked:
+                        break
 
-                if not batch_downloads:
-                    continue
-
+            if batch_downloads:
                 if self.safety_filter is not None:
                     verdicts = await asyncio.to_thread(
                         self.safety_filter.check_batch,
@@ -701,14 +745,21 @@ class MediaFetcher:
                         if vid not in used_ids:
                             used_ids.add(vid)
                             final_path = output_dir / f"raw_{idx:02d}.mp4"
-                            await self._download_file(client, url, final_path)
-                            chosen[idx] = (final_path, True, vid, False)
-                            nasa_count += 1
-                            break
+                            try:
+                                await self._download_file(client, url, final_path)
+                                if not await asyncio.to_thread(self._validate_media_file, final_path):
+                                    final_path.unlink(missing_ok=True)
+                                    continue
+                                chosen[idx] = (final_path, True, vid, False)
+                                nasa_count += 1
+                                break
+                            except Exception as exc:
+                                logger.warning("NASA fallback download failed for %s: %s", vid, exc)
+                                final_path.unlink(missing_ok=True)
                     if chosen[idx] is not None:
                         break
 
-            # Stage A: Same-topic fallback pool ONLY (never off-topic habitats/subjects!)
+            # Stage A (same-topic pool) + Stage B (channel pool only if short of min_required)
             topic_fb_pool: list[str] = []
             seen_fb: set[str] = set()
             for candidate_q in [
@@ -721,87 +772,92 @@ class MediaFetcher:
                     seen_fb.add(cq.lower())
                     topic_fb_pool.append(cq)
 
-            # Stage B: Channel fallback queries as last resort ONLY if still short of min_required
             channel_fb_pool = [
                 q for q in (list(fallback_queries) if fallback_queries else [fallback_query])
                 if q and q.lower() not in seen_fb
             ]
 
-            for stage_name, fb_pool in (("topic", topic_fb_pool), ("channel", channel_fb_pool)):
-                if not fb_pool:
-                    continue
-                current_ready = sum(1 for c in chosen if c is not None)
-                if stage_name == "channel" and current_ready >= min_required:
-                    break
+            for fb_round in range(2):
                 if not any(c is None for c in chosen):
                     break
+                current_ready = sum(1 for c in chosen if c is not None)
+                if fb_round == 1 and current_ready >= min_required:
+                    break
 
-                max_fb_attempts = 2 if stage_name == "topic" else 1
-                for fb_attempt in range(max_fb_attempts):
-                    if not any(c is None for c in chosen):
-                        break
-                    fb_downloads: list[tuple[int, Path, str, str]] = []
-                    ready_items = [c for c in chosen if c is not None]
-                    cur_vid_cnt = sum(1 for p, _, _, _ in ready_items if p.suffix.lower() in video_exts)
-                    need_more_video = (not ready_items) or (cur_vid_cnt * 2 < len(ready_items))
-                    for idx, item in enumerate(chosen):
-                        if item is not None:
-                            continue
-                        offset = (idx + fb_attempt * 2) % len(fb_pool)
-                        rotated_queries = fb_pool[offset:] + fb_pool[:offset]
-                        downloaded_fb = False
-                        for fb_q in rotated_queries:
-                            wm_vid_cands = await self._search_wikimedia_videos_smart(client, fb_q, used_ids)
-                            arch_cands = [
-                                (v, u) for v, u in await self._search_archive(client, fb_q) if v not in used_ids
-                            ]
-                            video_cands = [*wm_vid_cands, *arch_cands]
-                            wm_cands = await self._search_wikimedia_photos(client, fb_q)
-                            wp_cands = await self._search_wikipedia_images(client, fb_q)
-                            inat_cands = await self._search_inaturalist_photos(client, fb_q)
-                            ov_cands = await self._search_openverse_photos(client, fb_q)
-                            photo_cands = [*wm_cands, *wp_cands, *inat_cands, *ov_cands]
-                            cand_stream = (
-                                [*video_cands, *photo_cands]
-                                if need_more_video
-                                else [*wm_vid_cands, *photo_cands, *arch_cands]
-                            )
-                            for vid, url in cand_stream:
-                                if vid not in used_ids:
-                                    used_ids.add(vid)
-                                    ext = _ext_from_url(url)
-                                    temp_path = output_dir / f"fb_{stage_name}_{fb_attempt}_{idx:02d}_{vid}{ext}"
-                                    try:
-                                        await self._download_file(client, url, temp_path)
-                                        fb_downloads.append((idx, temp_path, fb_q, vid))
-                                        downloaded_fb = True
-                                        break
-                                    except Exception as exc:
-                                        logger.warning("Fallback media download failed for %s: %s", vid, exc)
+                active_pool = list(topic_fb_pool)
+                if current_ready < min_required or not active_pool:
+                    for cq in channel_fb_pool:
+                        if cq not in active_pool:
+                            active_pool.append(cq)
+                if not active_pool:
+                    break
+
+                fb_downloads: list[tuple[int, Path, str, str]] = []
+                ready_items = [c for c in chosen if c is not None]
+                cur_vid_cnt = sum(1 for p, _, _, _ in ready_items if p.suffix.lower() in video_exts)
+                need_more_video = (not ready_items) or (cur_vid_cnt * 2 < len(ready_items))
+                for idx, item in enumerate(chosen):
+                    if item is not None:
+                        continue
+                    offset = (idx + fb_round * 2) % len(active_pool)
+                    rotated_queries = active_pool[offset:] + active_pool[:offset]
+                    downloaded_fb = False
+                    for fb_q in rotated_queries:
+                        wm_vid_cands = await self._search_wikimedia_videos_smart(client, fb_q, used_ids)
+                        arch_cands = [
+                            (v, u) for v, u in await self._search_archive(client, fb_q) if v not in used_ids
+                        ]
+                        video_cands = [*wm_vid_cands, *arch_cands]
+                        wm_cands = await self._search_wikimedia_photos(client, fb_q)
+                        wp_cands = await self._search_wikipedia_images(client, fb_q)
+                        inat_cands = await self._search_inaturalist_photos(client, fb_q)
+                        ov_cands = await self._search_openverse_photos(client, fb_q)
+                        photo_cands = [*wm_cands, *wp_cands, *inat_cands, *ov_cands]
+                        cand_stream = (
+                            [*video_cands, *photo_cands]
+                            if need_more_video
+                            else [*wm_vid_cands, *photo_cands, *arch_cands]
+                        )
+                        for vid, url in cand_stream:
+                            if vid not in used_ids:
+                                used_ids.add(vid)
+                                ext = _ext_from_url(url)
+                                temp_path = output_dir / f"fb_r{fb_round}_{idx:02d}_{vid}{ext}"
+                                try:
+                                    await self._download_file(client, url, temp_path)
+                                    if not await asyncio.to_thread(self._validate_media_file, temp_path):
+                                        logger.warning("Discarding corrupt fallback %s (%s)", vid, ext)
                                         temp_path.unlink(missing_ok=True)
-                            if downloaded_fb:
-                                break
+                                        continue
+                                    fb_downloads.append((idx, temp_path, fb_q, vid))
+                                    downloaded_fb = True
+                                    break
+                                except Exception as exc:
+                                    logger.warning("Fallback media download failed for %s: %s", vid, exc)
+                                    temp_path.unlink(missing_ok=True)
+                        if downloaded_fb:
+                            break
 
-                    if fb_downloads:
-                        if self.safety_filter is not None:
-                            fb_verdicts = await asyncio.to_thread(
-                                self.safety_filter.check_batch,
-                                [(p, q) for _, p, q, _ in fb_downloads],
-                                output_dir,
-                                allow_animations=allow_animations,
-                                video_topic=video_topic,
-                            )
+                if fb_downloads:
+                    if self.safety_filter is not None:
+                        fb_verdicts = await asyncio.to_thread(
+                            self.safety_filter.check_batch,
+                            [(p, q) for _, p, q, _ in fb_downloads],
+                            output_dir,
+                            allow_animations=allow_animations,
+                            video_topic=video_topic,
+                        )
+                    else:
+                        fb_verdicts = [(True, "ok")] * len(fb_downloads)
+
+                    for (idx, temp_path, fb_q, vid), (ok, reason) in zip(fb_downloads, fb_verdicts):
+                        if ok:
+                            final_path = output_dir / f"raw_{idx:02d}{temp_path.suffix}"
+                            temp_path.replace(final_path)
+                            chosen[idx] = (final_path, False, vid, False)
                         else:
-                            fb_verdicts = [(True, "ok")] * len(fb_downloads)
-
-                        for (idx, temp_path, fb_q, vid), (ok, reason) in zip(fb_downloads, fb_verdicts):
-                            if ok:
-                                final_path = output_dir / f"raw_{idx:02d}{temp_path.suffix}"
-                                temp_path.replace(final_path)
-                                chosen[idx] = (final_path, False, vid, False)
-                            else:
-                                logger.warning("REJECTED %s fallback clip %s for '%s': %s", stage_name, vid, fb_q, reason)
-                                temp_path.unlink(missing_ok=True)
+                            logger.warning("REJECTED fallback clip %s for '%s': %s", vid, fb_q, reason)
+                            temp_path.unlink(missing_ok=True)
 
         # Beat 0 (Cover / Opening Hook) protection: prefer a primary real video at position 0, else first primary clip
         ordered_items = [item for item in chosen if item is not None]
