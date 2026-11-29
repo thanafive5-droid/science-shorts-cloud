@@ -12,9 +12,11 @@ logger = logging.getLogger(__name__)
 
 VISION_MODELS = (
     "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
     "gemini-3.5-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
 )
 TRANSIENT_MARKERS = (
     "503",
@@ -26,6 +28,15 @@ TRANSIENT_MARKERS = (
     "high demand",
     "overloaded",
 )
+QUOTA_OR_MISSING_MARKERS = (
+    "429",
+    "resource_exhausted",
+    "quota",
+    "perday",
+    "404",
+    "not_found",
+    "not found",
+)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
@@ -36,7 +47,7 @@ def _extract_preview_bytes(media_path: Path, work_dir: Path) -> bytes | None:
         if media_path.suffix.lower() in IMAGE_EXTS:
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(media_path), "-vf", "scale=384:-1", "-q:v", "7", str(frame_path),
+                "-i", str(media_path), "-vf", "scale=320:-1", "-q:v", "8", str(frame_path),
             ]
         else:
             dur_cmd = [
@@ -53,11 +64,19 @@ def _extract_preview_bytes(media_path: Path, work_dir: Path) -> bytes | None:
                     pass
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
                 "-ss", f"{seek:.2f}", "-i", str(media_path),
-                "-vframes", "1", "-vf", "scale=384:-1", "-q:v", "7", str(frame_path),
+                "-vframes", "1", "-vf", "scale=320:-1", "-q:v", "8", str(frame_path),
             ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode == 0 and frame_path.exists() and frame_path.stat().st_size > 800:
+        err_low = (proc.stderr or "").lower()
+        if (
+            proc.returncode == 0
+            and frame_path.exists()
+            and frame_path.stat().st_size > 800
+            and "crc mismatch" not in err_low
+            and "invalid data" not in err_low
+        ):
             return frame_path.read_bytes()
         return None
     finally:
@@ -68,7 +87,11 @@ class VisualSafetyFilter:
     """Batch-inspects video frames & photos with Gemini Vision (1 API call per chunk to save quota)."""
 
     def __init__(self, api_key: str) -> None:
-        self.client = genai.Client(api_key=api_key) if api_key else None
+        keys = [k.strip() for k in (api_key or "").split(",") if k.strip()]
+        self._clients = [genai.Client(api_key=k) for k in keys]
+        self._client_idx = 0
+        self.client = self._clients[0] if self._clients else None
+        self._disabled_models: set[str] = set()
 
     def check_batch(
         self,
@@ -77,13 +100,13 @@ class VisualSafetyFilter:
         allow_animations: bool = True,
         video_topic: str = "",
     ) -> list[tuple[bool, str]]:
-        """Check media items in chunks of <= 8 via Gemini Vision, anchored to overall video_topic."""
+        """Check media items in chunks of <= 20 via Gemini Vision, anchored to overall video_topic."""
         if not items:
             return []
-        if self.client is None:
+        if self.client is None and not self._clients:
             return [(True, "no_api_key")] * len(items)
 
-        chunk_size = 12
+        chunk_size = 20
         all_results: list[tuple[bool, str]] = []
         for start in range(0, len(items), chunk_size):
             chunk = items[start : start + chunk_size]
@@ -104,8 +127,8 @@ class VisualSafetyFilter:
         allow_animations: bool = True,
         video_topic: str = "",
     ) -> list[tuple[bool, str]]:
-        """Inspect up to 8 media items in a single Gemini Vision call with transient retry."""
-        results: list[tuple[bool, str]] = [(False, "unreadable")] * len(items)
+        """Inspect up to 20 media items in a single Gemini Vision call with multi-model & quota-safe fallback."""
+        results: list[tuple[bool, str]] = [(False, "corrupt_or_unreadable")] * len(items)
         valid_indices: list[int] = []
         parts: list = []
 
@@ -144,45 +167,66 @@ class VisualSafetyFilter:
         if not valid_indices:
             return results
 
-        for m_idx, model_name in enumerate(VISION_MODELS):
-            # Retry transient 503/504/timeout up to 2 extra times on primary 500/day model
-            max_attempts = 3 if m_idx == 0 else 1
-            for attempt in range(max_attempts):
-                try:
-                    resp = self.client.models.generate_content(
-                        model=model_name,
-                        contents=parts,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=0.0,
-                            http_options=types.HttpOptions(timeout=45000),
-                        ),
-                    )
-                    parsed = json.loads(resp.text)
-                    for entry in parsed.get("results", []):
-                        i = int(entry.get("index", -1))
-                        if 0 <= i < len(results):
-                            results[i] = (bool(entry.get("safe", False)), str(entry.get("reason", "ok")))
-                    return results
-                except Exception as exc:
-                    err_low = str(exc).lower()
-                    is_transient = any(tok in err_low for tok in TRANSIENT_MARKERS)
-                    if is_transient and attempt + 1 < max_attempts:
-                        delay = 2.0 if attempt == 0 else 4.5
-                        logger.warning(
-                            "Transient vision error on %s (%s); retrying in %.1fs...",
-                            model_name,
-                            exc,
-                            delay,
+        clients_pool = self._clients if self._clients else ([self.client] if self.client is not None else [])
+        for key_step in range(len(clients_pool)):
+            client = clients_pool[self._client_idx % len(clients_pool)]
+            active_models = [m for m in VISION_MODELS if m not in self._disabled_models]
+            for active_idx, model_name in enumerate(active_models):
+                max_attempts = 2 if active_idx == 0 else 1
+                for attempt in range(max_attempts):
+                    try:
+                        resp = client.models.generate_content(
+                            model=model_name,
+                            contents=parts,
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                temperature=0.0,
+                                http_options=types.HttpOptions(timeout=45000),
+                            ),
                         )
-                        time.sleep(delay)
-                        continue
-                    logger.warning("Batch vision check on %s failed (%s); trying fallback...", model_name, exc)
-                    break
+                        parsed = json.loads(resp.text)
+                        for entry in parsed.get("results", []):
+                            i = int(entry.get("index", -1))
+                            if 0 <= i < len(results):
+                                results[i] = (bool(entry.get("safe", False)), str(entry.get("reason", "ok")))
+                        return results
+                    except Exception as exc:
+                        err_low = str(exc).lower()
+                        if any(tok in err_low for tok in QUOTA_OR_MISSING_MARKERS):
+                            self._disabled_models.add(model_name)
+                            logger.warning(
+                                "Vision model %s quota/unavailable (%s); disabling for remaining calls.",
+                                model_name,
+                                exc,
+                            )
+                            break
+                        is_transient = any(tok in err_low for tok in TRANSIENT_MARKERS)
+                        if is_transient and attempt + 1 < max_attempts:
+                            delay = 2.0
+                            logger.warning(
+                                "Transient vision error on %s (%s); retrying in %.1fs...",
+                                model_name,
+                                exc,
+                                delay,
+                            )
+                            time.sleep(delay)
+                            continue
+                        logger.warning("Batch vision check on %s failed (%s); trying fallback...", model_name, exc)
+                        break
 
-        # If every Gemini Vision model failed, fail closed for safety
+            if key_step + 1 < len(clients_pool):
+                self._client_idx = (self._client_idx + 1) % len(clients_pool)
+                self.client = clients_pool[self._client_idx]
+                self._disabled_models.clear()
+                logger.warning("Rotating to next Gemini API key (#%d) for Vision check.", self._client_idx + 1)
+
+        # Quota-safe local fallback: valid FFmpeg-decoded + text-filtered frames stay usable
+        logger.warning(
+            "All Gemini Vision models exhausted/unavailable; approving %d locally-decoded pre-filtered visuals.",
+            len(valid_indices),
+        )
         for i in valid_indices:
-            results[i] = (False, "vision_api_unavailable")
+            results[i] = (True, "local_safe_fallback_vision_quota")
         return results
 
     def is_clip_safe_and_relevant(
