@@ -580,6 +580,109 @@ def _build_cut_durations(
 class VideoEditor:
     """Assembles fast-paced 1.0-2.5 second real video/photo cuts into a 1080x1920 YouTube Short."""
 
+    @staticmethod
+    def _trim_single_clip(
+        clip_path: Path,
+        seg_path: Path,
+        start_offset: float,
+        dur: float,
+        index: int,
+        color_eq: str,
+        vf_scale: str,
+        vcodec: str,
+        vcodec_flags: list[str],
+    ) -> None:
+        """Trim and normalize a single image or video clip with corrupt-stream protection."""
+        is_image = clip_path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+        if is_image:
+            # Snappy Ken Burns animation (single input frame into zoompan — NEVER use -loop 1!)
+            frames = max(30, int(round(dur * 30)))
+            zoom_expr = (
+                "min(zoom+0.0022,1.14)"
+                if index % 2 == 0
+                else "if(eq(on,1),1.14,max(zoom-0.0022,1.0))"
+            )
+            vf_img = (
+                "scale=1440:2560:force_original_aspect_ratio=increase:flags=lanczos,"
+                "crop=1440:2560,"
+                f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,"
+                f"{color_eq},unsharp=5:5:0.85:3:3:0.35,format=yuv420p"
+            )
+            _run_ffmpeg(
+                [
+                    "-i",
+                    str(clip_path),
+                    "-an",
+                    "-vf",
+                    vf_img,
+                    "-t",
+                    f"{dur:.2f}",
+                    "-r",
+                    "30",
+                    "-video_track_timescale",
+                    "15360",
+                    "-c:v",
+                    vcodec,
+                    *vcodec_flags,
+                    str(seg_path),
+                ]
+            )
+            return
+
+        try:
+            _run_ffmpeg(
+                [
+                    "-err_detect",
+                    "ignore_err",
+                    "-fflags",
+                    "+discardcorrupt+genpts",
+                    "-ss",
+                    f"{start_offset:.2f}",
+                    "-i",
+                    str(clip_path),
+                    "-an",
+                    "-vf",
+                    vf_scale,
+                    "-t",
+                    f"{dur:.2f}",
+                    "-r",
+                    "30",
+                    "-video_track_timescale",
+                    "15360",
+                    "-c:v",
+                    vcodec,
+                    *vcodec_flags,
+                    str(seg_path),
+                ]
+            )
+        except RuntimeError:
+            # Retry from 0.0s in case clip is shorter than start_offset
+            _run_ffmpeg(
+                [
+                    "-err_detect",
+                    "ignore_err",
+                    "-fflags",
+                    "+discardcorrupt+genpts",
+                    "-stream_loop",
+                    "-1",
+                    "-i",
+                    str(clip_path),
+                    "-an",
+                    "-vf",
+                    vf_scale,
+                    "-t",
+                    f"{dur:.2f}",
+                    "-r",
+                    "30",
+                    "-video_track_timescale",
+                    "15360",
+                    "-c:v",
+                    vcodec,
+                    *vcodec_flags,
+                    str(seg_path),
+                ]
+            )
+
     def render_short(
         self,
         raw_clips: list[Path],
@@ -640,89 +743,63 @@ class VideoEditor:
             "unsharp=5:5:0.75:3:3:0.35,fps=30,format=yuv420p"
         )
 
-        for i, (clip_path, start_offset, dur) in enumerate(cut_plan):
+        built_dur = 0.0
+        valid_segments: list[tuple[Path, Path, float, float, int]] = []
+        for i in range(len(cut_plan)):
+            clip_path, start_offset, dur = cut_plan[i]
             seg_path = trimmed_dir / f"seg_{i:03d}.mp4"
-            is_image = clip_path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
-            if is_image:
-                # Snappy Ken Burns animation (single input frame into zoompan — NEVER use -loop 1!)
-                frames = max(30, int(round(dur * 30)))
-                zoom_expr = (
-                    "min(zoom+0.0022,1.14)"
-                    if i % 2 == 0
-                    else "if(eq(on,1),1.14,max(zoom-0.0022,1.0))"
+            try:
+                self._trim_single_clip(
+                    clip_path=clip_path,
+                    seg_path=seg_path,
+                    start_offset=start_offset,
+                    dur=dur,
+                    index=i,
+                    color_eq=color_eq,
+                    vf_scale=vf_scale,
+                    vcodec=vcodec,
+                    vcodec_flags=vcodec_flags,
                 )
-                vf_img = (
-                    "scale=1440:2560:force_original_aspect_ratio=increase:flags=lanczos,"
-                    "crop=1440:2560,"
-                    f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,"
-                    f"{color_eq},unsharp=5:5:0.85:3:3:0.35,format=yuv420p"
-                )
-                _run_ffmpeg(
-                    [
-                        "-i",
-                        str(clip_path),
-                        "-an",
-                        "-vf",
-                        vf_img,
-                        "-t",
-                        f"{dur:.2f}",
-                        "-r",
-                        "30",
-                        "-video_track_timescale",
-                        "15360",
-                        "-c:v",
-                        vcodec,
-                        *vcodec_flags,
-                        str(seg_path),
-                    ]
-                )
-            else:
-                try:
-                    _run_ffmpeg(
-                        [
-                            "-ss",
-                            f"{start_offset:.2f}",
-                            "-i",
-                            str(clip_path),
-                            "-an",
-                            "-vf",
-                            vf_scale,
-                            "-t",
-                            f"{dur:.2f}",
-                            "-r",
-                            "30",
-                            "-video_track_timescale",
-                            "15360",
-                            "-c:v",
-                            vcodec,
-                            *vcodec_flags,
-                            str(seg_path),
-                        ]
+            except RuntimeError as exc:
+                logger.warning("Skipping corrupt clip %s: %s", clip_path.name, exc)
+                seg_path.unlink(missing_ok=True)
+                if i + 1 < len(cut_plan):
+                    rem_durs = _build_cut_durations(
+                        total_dur=max(1.0, total_dur - built_dur),
+                        num_clips=len(cut_plan) - (i + 1),
+                        cut_min_sec=cut_min_sec,
+                        cut_max_sec=cut_max_sec,
                     )
-                except RuntimeError:
-                    # Retry from 0.0s in case clip is shorter than start_offset
-                    _run_ffmpeg(
-                        [
-                            "-stream_loop",
-                            "-1",
-                            "-i",
-                            str(clip_path),
-                            "-an",
-                            "-vf",
-                            vf_scale,
-                            "-t",
-                            f"{dur:.2f}",
-                            "-r",
-                            "30",
-                            "-video_track_timescale",
-                            "15360",
-                            "-c:v",
-                            vcodec,
-                            *vcodec_flags,
-                            str(seg_path),
-                        ]
-                    )
+                    for offset_j, new_d in enumerate(rem_durs, start=i + 1):
+                        cp, so, _ = cut_plan[offset_j]
+                        cut_plan[offset_j] = (cp, so, new_d)
+                elif valid_segments:
+                    last_clip, last_seg, last_off, prev_dur, last_idx = valid_segments[-1]
+                    new_dur = min(cut_max_sec + 1.5, prev_dur + dur)
+                    try:
+                        self._trim_single_clip(
+                            clip_path=last_clip,
+                            seg_path=last_seg,
+                            start_offset=last_off,
+                            dur=new_dur,
+                            index=last_idx,
+                            color_eq=color_eq,
+                            vf_scale=vf_scale,
+                            vcodec=vcodec,
+                            vcodec_flags=vcodec_flags,
+                        )
+                        valid_segments[-1] = (last_clip, last_seg, last_off, new_dur, last_idx)
+                        built_dur = (built_dur - prev_dur) + new_dur
+                    except RuntimeError as ext_exc:
+                        logger.warning("Failed extending final segment %s: %s", last_clip.name, ext_exc)
+                continue
+
+            built_dur += dur
+            valid_segments.append((clip_path, seg_path, start_offset, dur, i))
             concat_lines.append(f"file '{seg_path.as_posix()}'\n")
+
+        if not concat_lines:
+            raise RuntimeError("All raw clips failed FFmpeg decoding")
 
         concat_list_path.write_text("".join(concat_lines), encoding="utf-8")
 
@@ -746,8 +823,9 @@ class VideoEditor:
         ass_path = build_ass_subtitles(tts_result.words, work_dir / "captions.ass")
         ass_escaped = ass_path.as_posix().replace(":", "\\:")
         bgm_path = _generate_ambient_bgm(total_dur, work_dir / "bgm.wav", mood=bgm_mood)
+        actual_cut_durs = [d for _, _, _, d, _ in valid_segments]
         sfx_path = _generate_sfx_track(
-            cut_durations,
+            actual_cut_durs,
             total_dur,
             work_dir / "sfx.wav",
             twist_sec=getattr(tts_result, "twist_sec", 0.0),
