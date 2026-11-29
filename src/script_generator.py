@@ -9,12 +9,44 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from google import genai
 from google.genai import types
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from src.analytics_adapter import build_adaptation_context
 from src.config import ChannelConfig
 
 logger = logging.getLogger(__name__)
+
+QUOTA_OR_MISSING_MARKERS: tuple[str, ...] = (
+    "429",
+    "resource_exhausted",
+    "quota",
+    "perday",
+    "404",
+    "not_found",
+    "not found",
+    "invalid_argument",
+    "permission_denied",
+)
+TRANSIENT_GEMINI_MARKERS: tuple[str, ...] = (
+    "503",
+    "504",
+    "unavailable",
+    "deadline",
+    "timed out",
+    "timeout",
+    "high demand",
+    "overloaded",
+    "connection",
+    "reset",
+)
+
+
+def _is_transient_gemini_error(exc: BaseException) -> bool:
+    """Retry ONLY transient 503/504/network errors; never burn quota on 429 or 404."""
+    err_low = str(exc).lower()
+    if any(tok in err_low for tok in QUOTA_OR_MISSING_MARKERS):
+        return False
+    return any(tok in err_low for tok in TRANSIENT_GEMINI_MARKERS)
 
 
 @dataclass
@@ -183,10 +215,14 @@ class ScriptGenerator:
     """Generates high-retention English science Shorts scripts via Gemini."""
 
     def __init__(self, api_key: str, model: str = "gemini-3.1-flash-lite") -> None:
-        if not api_key:
+        keys = [k.strip() for k in (api_key or "").split(",") if k.strip()]
+        if not keys:
             raise ValueError("GEMINI_API_KEY is required")
-        self.client = genai.Client(api_key=api_key)
+        self._clients = [genai.Client(api_key=k) for k in keys]
+        self._client_idx = 0
+        self.client = self._clients[0]
         self.model = model
+        self._disabled_models: set[str] = set()
 
     def generate(self, channel: ChannelConfig, recent_topics: list[str]) -> ShortScript:
         """Generate a tight, fast-paced script (48-62 words, 11-13 beats for 1.0-2.5s cuts)."""
@@ -311,8 +347,11 @@ Return ONLY valid JSON matching this exact schema:
             dict.fromkeys([
                 self.model,
                 "gemini-3.1-flash-lite",
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
                 "gemini-3.5-flash",
                 "gemini-3.7-flash",
+                "gemini-3.8-flash",
             ])
         )
 
@@ -321,15 +360,37 @@ Return ONLY valid JSON matching this exact schema:
         for attempt in range(3):
             response = None
             last_err: Exception | None = None
-            for model_name in candidate_models:
-                try:
-                    response = self._call_gemini_with_retry(model_name, system_instruction, prompt)
-                    if model_name != self.model:
-                        logger.warning("Used fallback Gemini model: %s", model_name)
+            clients_pool = getattr(self, "_clients", None) or [self.client]
+            disabled = getattr(self, "_disabled_models", None)
+            if disabled is None:
+                disabled = set()
+                self._disabled_models = disabled
+
+            for key_step in range(len(clients_pool)):
+                if not hasattr(self, "_client_idx"):
+                    self._client_idx = 0
+                self.client = clients_pool[self._client_idx % len(clients_pool)]
+                for model_name in candidate_models:
+                    if model_name in disabled:
+                        continue
+                    try:
+                        response = self._call_gemini_with_retry(model_name, system_instruction, prompt)
+                        if model_name != self.model:
+                            logger.warning("Used fallback Gemini model: %s", model_name)
+                        break
+                    except Exception as exc:
+                        err_low = str(exc).lower()
+                        if any(tok in err_low for tok in QUOTA_OR_MISSING_MARKERS):
+                            disabled.add(model_name)
+                        logger.warning("Model %s failed (%s), trying next fallback...", model_name, exc)
+                        last_err = exc
+                if response is not None:
                     break
-                except Exception as exc:
-                    logger.warning("Model %s failed (%s), trying next fallback...", model_name, exc)
-                    last_err = exc
+                if key_step + 1 < len(clients_pool):
+                    self._client_idx = (self._client_idx + 1) % len(clients_pool)
+                    self.client = clients_pool[self._client_idx]
+                    disabled.clear()
+                    logger.warning("Rotating to next Gemini API key (#%d) for script generation.", self._client_idx + 1)
 
             if response is None:
                 raise RuntimeError(f"All Gemini models failed: {last_err}") from last_err
@@ -397,7 +458,12 @@ Return ONLY valid JSON matching this exact schema:
                     )
                     continue
 
-            if not (44 <= word_count <= 78 and len(script.beats) >= 10):
+            pacing_ok = (
+                (44 <= word_count <= 78 and len(script.beats) >= 10)
+                if attempt == 0
+                else (40 <= word_count <= 82 and len(script.beats) >= 9)
+            )
+            if not pacing_ok:
                 if attempt < 2:
                     logger.warning(
                         "Script pacing out of bounds (%d beats, %d words); regenerating for Zack-D micro-story pacing...",
@@ -424,7 +490,12 @@ Return ONLY valid JSON matching this exact schema:
         )
         return last_script
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=3, max=10))
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=2, min=2, max=6),
+        retry=retry_if_exception(_is_transient_gemini_error),
+        reraise=True,
+    )
     def _call_gemini_with_retry(
         self, model_name: str, system_instruction: str, prompt: str
     ):
