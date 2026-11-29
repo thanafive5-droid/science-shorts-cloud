@@ -194,12 +194,19 @@ class ShortsPipeline:
                 logger.info("=== Completed job [%s] ===", job_id)
 
             except Exception as exc:
-                err_lower = str(exc).lower()
-                is_quota_err = any(
-                    tok in err_lower
-                    for tok in ("quotaexceeded", "uploadlimitexceeded", "resource_exhausted", "429")
+                err_parts: list[str] = []
+                cur: BaseException | None = exc
+                seen_excs: set[int] = set()
+                while cur is not None and id(cur) not in seen_excs:
+                    seen_excs.add(id(cur))
+                    err_parts.append(str(cur))
+                    cur = cur.__cause__ or cur.__context__
+                err_chain_lower = " ".join(err_parts).lower()
+                is_yt_quota_err = any(
+                    tok in err_chain_lower
+                    for tok in ("quotaexceeded", "uploadlimitexceeded")
                 )
-                if is_quota_err:
+                if is_yt_quota_err:
                     resume_at = next_quota_reset_utc()
                     self.db.set_quota_pause(channel_id, reason=str(exc)[:160], paused_until=resume_at)
                     self.db.record_post(
@@ -210,7 +217,7 @@ class ShortsPipeline:
                         error_message=str(exc)[:500],
                     )
                     logger.warning(
-                        "Quota exhausted for [%s] — paused cleanly until %s UTC (auto-resumes after daily reset)",
+                        "YouTube upload quota exhausted for [%s] — paused cleanly until %s UTC (auto-resumes after daily reset)",
                         channel_id,
                         resume_at.isoformat(),
                     )
