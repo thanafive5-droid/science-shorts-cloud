@@ -308,9 +308,9 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
      - Break into a short dramatic twist sentence around Beat 7, and end Beats 12–14 with an unmistakable, memorable closer (`!` or punchy twist).
      - NEVER put a period (`.`) at the end of every beat, NEVER use em-dashes (`—`), and NEVER use ellipses (`...`).
    - **DEADPAN-CURIOUS HUMAN TONE**: Sound like an intriguing, calm narrator explaining a crazy real mechanism plainly—zero forced excitement. STRICTLY BAN AI clichés: "mind-bending", "mind-blowing", "astonishing", "incredible", "jaw-dropping", "defies all logic", "defies reality", "believe it or not", "buckle up", "delve", "tapestry", "testament", "unravel", "imagine a world", "here's the crazy part", "secretly".
-   - **SCIENTIFIC PHOTO SEARCH QUERIES (2–4 precise terms per beat)**: Every beat's `search_query` MUST use concrete **scientific species names, mineral/chemical names, apparatus, or unmistakable physical phenomena** so image APIs return sharp, unambiguous scientific photography—NEVER poetic fluff, vague metaphors, slides, diagrams, or people talking.
-     - GOOD: `"Eciton army ant macro"`, `"Kangaroo joey pouch"`, `"Bismuth hopper crystal"`, `"Cherenkov blue radiation"`, `"Hydrothermal vent ocean"`, `"Volcano lava crater"`.
-     - BAD: `"invisible force field"`, `"magical underwater world"`, `"dark endless void"`, `"amazing chemistry"`.
+   - **SCIENTIFIC PHOTO SEARCH QUERIES (2–4 precise terms per beat)**: Every beat's `search_query` MUST describe **tangible, visible real-world objects, species, chemical reactions, lab apparatus, or natural phenomena** so photo & video APIs return sharp footage—NEVER ask for `"diagram"`, `"illustration"`, `"chart"`, `"graph"`, `"infographic"`, `"animation"`, `"chemical structure"`, `"molecular structure"`, or `"equation"`, and NEVER use poetic fluff, lecture slides, or people talking.
+     - GOOD: `"white absorbent powder water beaker"`, `"lightning bolt desert storm"`, `"fulgurite glass sand"`, `"Bismuth hopper crystal"`, `"Cherenkov blue radiation"`, `"Volcano lava crater"`.
+     - BAD: `"chemical structure diagram"`, `"molecular network illustration"`, `"invisible force field"`, `"amazing chemistry"`.
    - **CRITICAL `topic_fallback_queries`**: Provide **5 to 6 crisp scientific backup search queries** STRICTLY within the exact same organism/material/habitat (zero off-topic habitats!).
 5. **Scientific Accuracy**: 100% real peer-reviewed facts, numbers, and units. Zero myths or hallucinations.
 6. **Metadata, Music Style (`bgm_mood`) & Engagement Comment (`comment_prompt`)**:
@@ -347,8 +347,6 @@ Return ONLY valid JSON matching this exact schema:
             dict.fromkeys([
                 self.model,
                 "gemini-3.1-flash-lite",
-                "gemini-2.5-flash-lite",
-                "gemini-2.5-flash",
                 "gemini-3.5-flash",
                 "gemini-3.7-flash",
                 "gemini-3.8-flash",
