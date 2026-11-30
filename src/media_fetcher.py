@@ -6,6 +6,7 @@ import math
 import random
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Optional
 import httpx
@@ -14,7 +15,7 @@ from src.safety_filter import VisualSafetyFilter
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "ScienceShortsCloud/1.0 (https://github.com)"
+USER_AGENT = "ScienceShortsBot/1.0 (https://github.com/thanafive5-droid/science-shorts-cloud; educational science)"
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
@@ -92,6 +93,34 @@ FILLER_QUERY_WORDS = frozenset({
     "the", "and", "with", "from", "into", "over", "under", "very", "most",
 })
 
+GENERIC_VIDEO_STOPWORDS = frozenset({
+    "water", "high", "low", "clear", "solid", "liquid", "deep", "dark", "bright",
+    "inside", "outside", "turning", "hitting", "being", "point", "effect",
+    "process", "structure", "reading", "light", "color", "surface", "object",
+    "system", "level", "speed", "power", "energy", "field", "force", "diagram",
+    "illustration", "chart", "graph", "animation", "macro", "close", "slow",
+    "fast", "real", "huge", "tiny", "giant", "massive", "extreme", "super", "ultra",
+})
+
+VIDEO_NOISE_WORDS = (
+    "boat", "car", "auto_show", "autoshow", "airplane", "cockpit", "siren",
+    "classroom", "traffic", "train", "bus", "truck", "harbor", "beach",
+    "vacation", "wedding", "concert", "parade", "football", "soccer",
+    "basketball", "highway", "parking", "lawn", "dig",
+)
+
+QUERY_STRIP_WORDS = frozenset({
+    "diagram", "diagrams", "illustration", "illustrations", "chart", "charts",
+    "graph", "infographic", "schematic", "schema", "animation", "animated",
+    "text", "equation",
+})
+
+
+def _sanitize_search_query(query: str) -> str:
+    """Strip diagram/slide trigger words while keeping concrete visible nouns."""
+    words = [w for w in str(query or "").split() if w.lower().strip(".,!?;:\"'") not in QUERY_STRIP_WORDS]
+    return " ".join(words).strip() or str(query or "").strip()
+
 SAFE_NASA_FALLBACK_QUERIES = (
     "earth from space timelapse",
     "aurora borealis space",
@@ -137,6 +166,9 @@ class MediaFetcher:
         self.safety_filter = safety_filter
         self._pexels_disabled = not bool(pexels_api_key)
         self._openverse_failures = 0
+        self._search_cache: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self._wm_cooldown_until: float = 0.0
+        self._wp_cooldown_until: float = 0.0
 
     async def _search_pexels(
         self, client: httpx.AsyncClient, query: str, orientation: Optional[str] = "portrait"
@@ -187,7 +219,13 @@ class MediaFetcher:
 
     async def _search_wikimedia(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search Wikimedia Commons for diverse real science/nature videos (.mp4, .webm, .ogv)."""
+        cache_key = ("wm_vid", query.lower().strip())
+        if cache_key in self._search_cache:
+            return self._search_cache[cache_key]
+        if time.monotonic() < self._wm_cooldown_until:
+            return []
         try:
+            await asyncio.sleep(0.12)
             resp = await client.get(
                 "https://commons.wikimedia.org/w/api.php",
                 headers={"User-Agent": USER_AGENT},
@@ -203,17 +241,25 @@ class MediaFetcher:
                 },
                 timeout=12.0,
             )
+            if getattr(resp, "status_code", 200) == 429:
+                self._wm_cooldown_until = time.monotonic() + 8.0
+                logger.warning("Wikimedia video search hit 429 for '%s'; entering 8s cooldown.", query)
+                return []
             resp.raise_for_status()
             pages = resp.json().get("query", {}).get("pages", {})
             scored: list[tuple[int, str, str]] = []
             query_terms = [t.lower() for t in query.split() if len(t) > 2]
+            core_terms = [t for t in query_terms if t not in GENERIC_VIDEO_STOPWORDS]
+            match_terms = core_terms or query_terms
             allowed_mimes = ("video/webm", "video/mp4", "video/ogg", "application/ogg")
             for page_id, page in pages.items():
                 title_lower = str(page.get("title", "")).lower()
                 if not _is_safe_text(title_lower):
                     continue
-                score = _relevance_score(title_lower, query_terms)
-                if query_terms and score == 0:
+                if any(bad in title_lower for bad in VIDEO_NOISE_WORDS):
+                    continue
+                score = _relevance_score(title_lower, match_terms)
+                if match_terms and score == 0:
                     continue
                 info = (page.get("videoinfo") or [{}])[0]
                 url = info.get("url")
@@ -229,7 +275,9 @@ class MediaFetcher:
                 if url and mime in allowed_mimes and 100_000 < size < 45_000_000:
                     scored.append((score, f"wm_{page_id}", url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
-            return [(vid, url) for _, vid, url in scored[:10]]
+            out = [(vid, url) for _, vid, url in scored[:10]]
+            self._search_cache[cache_key] = out
+            return out
         except Exception as exc:
             logger.warning("Wikimedia search failed for '%s': %s", query, exc)
             return []
@@ -258,7 +306,13 @@ class MediaFetcher:
 
     async def _search_wikimedia_photos(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search Wikimedia Commons for high-resolution (2400px+), sharp, topic-relevant scientific photos."""
+        cache_key = ("wm_img", query.lower().strip())
+        if cache_key in self._search_cache:
+            return self._search_cache[cache_key]
+        if time.monotonic() < self._wm_cooldown_until:
+            return []
         try:
+            await asyncio.sleep(0.12)
             resp = await client.get(
                 "https://commons.wikimedia.org/w/api.php",
                 headers={"User-Agent": USER_AGENT},
@@ -275,6 +329,10 @@ class MediaFetcher:
                 },
                 timeout=12.0,
             )
+            if getattr(resp, "status_code", 200) == 429:
+                self._wm_cooldown_until = time.monotonic() + 8.0
+                logger.warning("Wikimedia photo search hit 429 for '%s'; entering 8s cooldown.", query)
+                return []
             resp.raise_for_status()
             pages = resp.json().get("query", {}).get("pages", {})
             scored: list[tuple[int, str, str]] = []
@@ -297,14 +355,22 @@ class MediaFetcher:
                     aspect_bonus = 2 if (h / max(w, 1) >= 0.75) else 0
                     scored.append((score + res_bonus + aspect_bonus, f"wmimg_{page_id}", url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
-            return [(vid, url) for _, vid, url in scored[:12]]
+            out = [(vid, url) for _, vid, url in scored[:12]]
+            self._search_cache[cache_key] = out
+            return out
         except Exception as exc:
             logger.warning("Wikimedia photo search failed for '%s': %s", query, exc)
             return []
 
     async def _search_wikipedia_images(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search English Wikipedia article lead images (2000px / original) for scientific accuracy."""
+        cache_key = ("wp_img", query.lower().strip())
+        if cache_key in self._search_cache:
+            return self._search_cache[cache_key]
+        if time.monotonic() < self._wp_cooldown_until:
+            return []
         try:
+            await asyncio.sleep(0.12)
             resp = await client.get(
                 "https://en.wikipedia.org/w/api.php",
                 headers={"User-Agent": USER_AGENT},
@@ -320,6 +386,10 @@ class MediaFetcher:
                 },
                 timeout=10.0,
             )
+            if getattr(resp, "status_code", 200) == 429:
+                self._wp_cooldown_until = time.monotonic() + 8.0
+                logger.warning("Wikipedia image search hit 429 for '%s'; entering 8s cooldown.", query)
+                return []
             resp.raise_for_status()
             pages = resp.json().get("query", {}).get("pages", {})
             scored: list[tuple[int, str, str]] = []
@@ -352,13 +422,18 @@ class MediaFetcher:
                 res_bonus = 4 if (w >= 1600 and h >= 1100) else (2 if (w >= 1000 and h >= 750) else 0)
                 scored.append((score + res_bonus, f"wpimg_{page_id}", url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
-            return [(vid, url) for _, vid, url in scored[:6]]
+            out = [(vid, url) for _, vid, url in scored[:6]]
+            self._search_cache[cache_key] = out
+            return out
         except Exception as exc:
             logger.warning("Wikipedia image search failed for '%s': %s", query, exc)
             return []
 
     async def _search_inaturalist_photos(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search keyless iNaturalist Research-Grade observations for ultra-sharp wildlife & plant macro photography."""
+        cache_key = ("inat", query.lower().strip())
+        if cache_key in self._search_cache:
+            return self._search_cache[cache_key]
         try:
             resp = await client.get(
                 "https://api.inaturalist.org/v1/observations",
@@ -400,6 +475,7 @@ class MediaFetcher:
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
             for _, vid, url in scored[:6]:
                 out.append((vid, url))
+            self._search_cache[cache_key] = out
             return out
         except Exception as exc:
             logger.warning("iNaturalist search failed for '%s': %s", query, exc)
@@ -438,6 +514,9 @@ class MediaFetcher:
 
     async def _search_openverse_photos(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search keyless Openverse CC photo API with fast timeout and per-job circuit breaker."""
+        cache_key = ("ov", query.lower().strip())
+        if cache_key in self._search_cache:
+            return self._search_cache[cache_key]
         if self._openverse_failures >= 3:
             return []
         try:
@@ -480,7 +559,9 @@ class MediaFetcher:
                 res_bonus = 4 if (w >= 1600 and h >= 1100) else (2 if (w >= 1000 and h >= 750) else 0)
                 scored.append((score + res_bonus, str(oid), img_url))
             scored.sort(key=lambda x: (x[0], random.random()), reverse=True)
-            return [(f"ov_{oid}", img_url) for _, oid, img_url in scored[:8]]
+            out = [(f"ov_{oid}", img_url) for _, oid, img_url in scored[:8]]
+            self._search_cache[cache_key] = out
+            return out
         except Exception as exc:
             self._openverse_failures += 1
             if self._openverse_failures >= 3:
@@ -495,6 +576,9 @@ class MediaFetcher:
 
     async def _search_archive(self, client: httpx.AsyncClient, query: str) -> list[tuple[str, str]]:
         """Search Internet Archive (archive.org) for diverse free MP4 videos (AI-verified before use)."""
+        cache_key = ("arch", query.lower().strip())
+        if cache_key in self._search_cache:
+            return self._search_cache[cache_key]
         try:
             resp = await client.get(
                 "https://archive.org/advancedsearch.php",
@@ -515,6 +599,8 @@ class MediaFetcher:
                 ident = doc.get("identifier")
                 title_desc = f"{doc.get('title', '')} {doc.get('description', '')}"
                 if not ident or not _is_safe_text(title_desc):
+                    continue
+                if any(bad in title_desc.lower() for bad in VIDEO_NOISE_WORDS):
                     continue
                 score = _relevance_score(title_desc, query_terms)
                 candidates.append((score, ident))
@@ -540,6 +626,7 @@ class MediaFetcher:
                     fname = mp4s[0]["name"]
                     url = f"https://archive.org/download/{ident}/{fname}"
                     results.append((f"ia_{ident}", url))
+            self._search_cache[cache_key] = results
             return results
         except Exception as exc:
             logger.warning("Internet Archive search failed for '%s': %s", query, exc)
@@ -625,6 +712,9 @@ class MediaFetcher:
         """Fetch diverse, topic-anchored unique visuals so every cut fits cut_max_sec with zero repeats."""
         output_dir.mkdir(parents=True, exist_ok=True)
         self._openverse_failures = 0
+        self._search_cache = {}
+        self._wm_cooldown_until = 0.0
+        self._wp_cooldown_until = 0.0
 
         # Ensure enough beat slots so average cut length never exceeds cut_max_sec (e.g. 2.5s)
         min_required = (
@@ -633,7 +723,7 @@ class MediaFetcher:
             else min(len(queries), 6)
         )
         working_queries = list(queries)
-        extra_pool = [q for q in topic_fallback_queries if q]
+        extra_pool = [_sanitize_search_query(q) for q in topic_fallback_queries if q]
         extra_idx = 0
         while len(working_queries) < min_required and extra_pool:
             working_queries.append(extra_pool[extra_idx % len(extra_pool)])
@@ -643,9 +733,9 @@ class MediaFetcher:
         max_nasa = 0 if nasa_ratio <= 0 else max(1, round(len(working_queries) * nasa_ratio))
         nasa_count = 0
 
-        # Unified Vision-verified pipeline (1-2 API calls total per Short, targeting 50%-100% real videos):
+        # Unified Vision-verified pipeline (1-3 API calls total per Short, targeting 50%-100% real videos):
         #   Pass 1: For every beat, find & locally validate 1 candidate (exact video -> 2-noun/fallback video -> video+photo), then run 1 check_batch
-        #   Pass 2: Only if any beats failed/rejected, run consolidated fallback (max 2 rounds -> at most 1-2 check_batch calls)
+        #   Pass 2: Up to 3 fallback rounds (round 0 same-topic videos+photos -> round 1 crisp interleaved photos -> round 2 emergency channel photos)
         video_exts = {".mp4", ".webm", ".ogv", ".ogg", ".mov", ".mkv"}
 
         def _ext_from_url(u: str) -> str:
@@ -662,7 +752,8 @@ class MediaFetcher:
         async with httpx.AsyncClient() as client:
             batch_downloads: list[tuple[int, Path, str, bool, str]] = []
             for idx, raw_q in enumerate(working_queries):
-                safe_q = raw_q if _is_safe_text(raw_q, allow_animations=allow_animations) else fallback_query
+                cleaned_q = _sanitize_search_query(raw_q)
+                safe_q = cleaned_q if _is_safe_text(cleaned_q, allow_animations=allow_animations) else fallback_query
                 simple_q = _simplify_query(safe_q, max_terms=2)
                 if simple_q.lower() == safe_q.lower():
                     broad_q = extra_pool[idx % len(extra_pool)] if extra_pool else ""
@@ -759,36 +850,40 @@ class MediaFetcher:
                     if chosen[idx] is not None:
                         break
 
-            # Stage A (same-topic pool) + Stage B (channel pool only if short of min_required)
+            # Stage A (same-topic pool) + Stage B (channel pool only if short)
             topic_fb_pool: list[str] = []
             seen_fb: set[str] = set()
             for candidate_q in [
-                *topic_fallback_queries,
+                *[_sanitize_search_query(q) for q in topic_fallback_queries],
                 _simplify_query(video_topic, max_terms=4) if video_topic else "",
-                *[_simplify_query(q, max_terms=2) for q in working_queries],
+                *[_simplify_query(_sanitize_search_query(q), max_terms=2) for q in working_queries],
             ]:
-                cq = str(candidate_q).strip()
+                cq = _sanitize_search_query(str(candidate_q).strip())
                 if cq and cq.lower() not in seen_fb and _is_safe_text(cq, allow_animations=False):
                     seen_fb.add(cq.lower())
                     topic_fb_pool.append(cq)
 
             channel_fb_pool = [
-                q for q in (list(fallback_queries) if fallback_queries else [fallback_query])
+                _sanitize_search_query(q)
+                for q in (list(fallback_queries) if fallback_queries else [fallback_query])
                 if q and q.lower() not in seen_fb
             ]
 
-            for fb_round in range(2):
+            for fb_round in range(3):
                 if not any(c is None for c in chosen):
                     break
                 current_ready = sum(1 for c in chosen if c is not None)
-                if fb_round == 1 and current_ready >= min_required:
+                if fb_round == 1 and current_ready >= max(min_required, 8):
+                    break
+                if fb_round == 2 and current_ready >= min_required:
                     break
 
-                active_pool = list(topic_fb_pool)
-                if current_ready < min_required or not active_pool:
-                    for cq in channel_fb_pool:
-                        if cq not in active_pool:
-                            active_pool.append(cq)
+                if fb_round == 0:
+                    active_pool = list(topic_fb_pool) or list(channel_fb_pool)
+                elif fb_round == 1:
+                    active_pool = list(dict.fromkeys([*topic_fb_pool, *channel_fb_pool]))
+                else:
+                    active_pool = list(dict.fromkeys([*channel_fb_pool, *topic_fb_pool]))
                 if not active_pool:
                     break
 
@@ -800,24 +895,50 @@ class MediaFetcher:
                     if item is not None:
                         continue
                     offset = (idx + fb_round * 2) % len(active_pool)
-                    rotated_queries = active_pool[offset:] + active_pool[:offset]
+                    rotated_queries = (active_pool[offset:] + active_pool[:offset])[:4]
                     downloaded_fb = False
                     for fb_q in rotated_queries:
-                        wm_vid_cands = await self._search_wikimedia_videos_smart(client, fb_q, used_ids)
-                        arch_cands = [
-                            (v, u) for v, u in await self._search_archive(client, fb_q) if v not in used_ids
-                        ]
-                        video_cands = [*wm_vid_cands, *arch_cands]
-                        wm_cands = await self._search_wikimedia_photos(client, fb_q)
-                        wp_cands = await self._search_wikipedia_images(client, fb_q)
-                        inat_cands = await self._search_inaturalist_photos(client, fb_q)
                         ov_cands = await self._search_openverse_photos(client, fb_q)
-                        photo_cands = [*wm_cands, *wp_cands, *inat_cands, *ov_cands]
-                        cand_stream = (
-                            [*video_cands, *photo_cands]
-                            if need_more_video
-                            else [*wm_vid_cands, *photo_cands, *arch_cands]
-                        )
+                        inat_cands = await self._search_inaturalist_photos(client, fb_q)
+                        wp_cands = await self._search_wikipedia_images(client, fb_q)
+                        wm_cands = await self._search_wikimedia_photos(client, fb_q)
+                        interleaved_photos: list[tuple[str, str]] = []
+                        if fb_round >= 1:
+                            # Crisp non-Wikimedia sources first in photo fallback rounds to beat Wikimedia 429s & video noise
+                            max_len = max(len(ov_cands), len(inat_cands), len(wp_cands), len(wm_cands), 0)
+                            for k in range(max_len):
+                                if k < len(ov_cands):
+                                    interleaved_photos.append(ov_cands[k])
+                                if k < len(inat_cands):
+                                    interleaved_photos.append(inat_cands[k])
+                                if k < len(wp_cands):
+                                    interleaved_photos.append(wp_cands[k])
+                                if k < len(wm_cands):
+                                    interleaved_photos.append(wm_cands[k])
+                            if nasa_count < max_nasa:
+                                interleaved_photos.extend(await self._search_nasa_images(client, fb_q))
+                            cand_stream = interleaved_photos
+                        else:
+                            max_len = max(len(wm_cands), len(wp_cands), len(inat_cands), len(ov_cands), 0)
+                            for k in range(max_len):
+                                if k < len(wm_cands):
+                                    interleaved_photos.append(wm_cands[k])
+                                if k < len(wp_cands):
+                                    interleaved_photos.append(wp_cands[k])
+                                if k < len(inat_cands):
+                                    interleaved_photos.append(inat_cands[k])
+                                if k < len(ov_cands):
+                                    interleaved_photos.append(ov_cands[k])
+                            wm_vid_cands = await self._search_wikimedia_videos_smart(client, fb_q, used_ids)
+                            arch_cands = [
+                                (v, u) for v, u in await self._search_archive(client, fb_q) if v not in used_ids
+                            ]
+                            video_cands = [*wm_vid_cands, *arch_cands]
+                            cand_stream = (
+                                [*video_cands, *interleaved_photos]
+                                if need_more_video
+                                else [*wm_vid_cands, *interleaved_photos, *arch_cands]
+                            )
                         for vid, url in cand_stream:
                             if vid not in used_ids:
                                 used_ids.add(vid)
