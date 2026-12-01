@@ -281,9 +281,9 @@ class ScriptGenerator:
         desc_tags = " ".join([*chosen_tags, "#shorts"])
 
         system_instruction = (
-            "You are an elite viral Science Shorts producer (inspired by Zack D. Films' crisp, addictive chronological storytelling). "
-            "You write calm, deadpan-curious, crystal-clear English micro-stories (~22 to 27 seconds long, 56 to 72 words TOTAL) "
-            "split across 12 to 14 rapid visual beats (~1.4 to 2.3 seconds per cut), paired with ultra-specific scientific search queries."
+            "You are an elite viral Science Shorts storyteller (blending vt.physics & Zack D. Films' natural conversational delivery). "
+            "You write casual, engaging, brisk English micro-stories (~24 to 29 seconds long, 60 to 78 words TOTAL) "
+            "split across 12 to 14 rapid visual beats (~1.5 to 2.3 seconds per cut), with human spoken rhythm and zero textbook stiffness."
         )
 
         base_prompt = f"""
@@ -296,18 +296,18 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
 
 {adaptation_block}STRICT REQUIREMENTS:
 0. **STRICT CHANNEL NICHE LOCK**: The selected topic MUST belong 100% to **{channel.display_name}** ({channel.niche_description}). NEVER write about insects, animals, or unrelated biology on a Physics, Chemistry, Earth Science, or Astronomy channel.
-1. **Calm Zack-D Pacing (~22–27 seconds total)**: STRICTLY **56 to 72 words TOTAL** across all beats (~4–6 words per beat). NEVER exceed 76 words and NEVER write fewer than 48 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
+1. **Crisp Storytelling Pacing (~24–29 seconds at ~150 WPM)**: STRICTLY **60 to 78 words TOTAL** across all beats (~4–6 words per beat). NEVER exceed 84 words and NEVER write fewer than 52 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
 {hook_rule}
 3. **Chronological Cause-and-Effect Micro-Story**:
-   - Tell one complete chronological micro-story (**Setup → Escalation → Surprising Real Mechanism → Clean Payoff**) where every sentence advances the physical action (`"When droplets hit superheated steel..."`, `"Within milliseconds..."`, `"Instead of boiling away..."`).
-   - Around Beat 7 (~second 11), deliver a clear turning-point twist (`"But once it..."`, `"Instead, pressure forces..."`, `"That triggers..."`). End Beats 12–14 with an unforgettable scientific payoff—NOT "don't forget to subscribe" or vague filler.
-4. **12 to 14 Rapid Visual Beats WITH EXPRESSIVE INTONATION & SMOOTH SPEECH**:
-   - **EXPRESSIVE INTONATION & SMOOTH SPEECH RULE**: Write the entire script as **4 to 6 vivid, conversational sentences** with natural punctuation so our AI narrator sounds deeply expressive like `Grova_365` / `Zack D. Films` (NOT flat or monotone!):
-     - Start Sentence 1 as an intriguing curiosity hook or direct question (`?`).
-     - Place crisp commas (`, `) right before surprising contrast words so the voice naturally dips and emphasizes the twist.
-     - Break into a short dramatic twist sentence around Beat 7, and end Beats 12–14 with an unmistakable, memorable closer (`!` or punchy twist).
+   - Tell one complete chronological micro-story (**Setup → Escalation → Surprising Real Mechanism → Clean Payoff**) where every line moves the real action forward.
+   - Around Beat 7 (~second 12), ask ONE short **genuine curiosity question (`?`)** or deliver a sharp conversational turn (`"So, where does that energy go?"`, `"Wait, how does that even work?"`, `"But after scientists looked closer,"`) so the narrator's voice naturally lifts with real human intonation! End Beats 12–14 with an unforgettable scientific payoff or clever final thought—NOT vague filler.
+4. **12 to 14 Rapid Visual Beats WITH CONVERSATIONAL HUMAN INTONATION (`vt.physics` style)**:
+   - **SPOKEN STORYTELLING RULE (NO TEXTBOOK ROBOT TEXT!)**: Write **5 to 7 crisp, natural spoken sentences** as if telling a fascinating story out loud to a smart friend:
+     - Use natural spoken sentence connectors like `"And as it turns out,"`, `"So..."`, `"But..."`, `"And now..."`, `"The wild part is,"` and natural contractions (`it's`, `doesn't`, `they're`, `couldn't`).
+     - Place commas (`, `) at natural speaking pauses and include at least **1 real question (`?`)** so Neural TTS creates natural rising and falling pitch contours!
+     - **STRICTLY BAN robotic participial pile-ups** (`"..., hiding deep within..."`, `"..., forming a perfect..."`, `"..., harvesting sugar..."`, `"..., fueling its own..."`, `"..., thriving on..."`). Always use simple, punchy Subject + Verb sentences instead!
      - NEVER put a period (`.`) at the end of every beat, NEVER use em-dashes (`—`), and NEVER use ellipses (`...`).
-   - **DEADPAN-CURIOUS HUMAN TONE**: Sound like an intriguing, calm narrator explaining a crazy real mechanism plainly—zero forced excitement. STRICTLY BAN AI clichés: "mind-bending", "mind-blowing", "astonishing", "incredible", "jaw-dropping", "defies all logic", "defies reality", "believe it or not", "buckle up", "delve", "tapestry", "testament", "unravel", "imagine a world", "here's the crazy part", "secretly".
+   - **NATURAL CONVERSATIONAL TONE**: Zero forced hype or stiff academic phrasing. STRICTLY BAN AI clichés: "mind-bending", "mind-blowing", "astonishing", "incredible", "jaw-dropping", "defies all logic", "defies reality", "believe it or not", "buckle up", "delve", "tapestry", "testament", "unravel", "imagine a world", "here's the crazy part", "secretly".
    - **SCIENTIFIC PHOTO SEARCH QUERIES (2–4 precise terms per beat)**: Every beat's `search_query` MUST describe **tangible, visible real-world objects, species, chemical reactions, lab apparatus, or natural phenomena** so photo & video APIs return sharp footage—NEVER ask for `"diagram"`, `"illustration"`, `"chart"`, `"graph"`, `"infographic"`, `"animation"`, `"chemical structure"`, `"molecular structure"`, or `"equation"`, and NEVER use poetic fluff, lecture slides, or people talking.
      - GOOD: `"white absorbent powder water beaker"`, `"lightning bolt desert storm"`, `"fulgurite glass sand"`, `"Bismuth hopper crystal"`, `"Cherenkov blue radiation"`, `"Volcano lava crater"`.
      - BAD: `"chemical structure diagram"`, `"molecular network illustration"`, `"invisible force field"`, `"amazing chemistry"`.
@@ -457,21 +457,21 @@ Return ONLY valid JSON matching this exact schema:
                     continue
 
             pacing_ok = (
-                (44 <= word_count <= 78 and len(script.beats) >= 10)
+                (50 <= word_count <= 88 and len(script.beats) >= 10)
                 if attempt == 0
-                else (40 <= word_count <= 82 and len(script.beats) >= 9)
+                else (45 <= word_count <= 92 and len(script.beats) >= 9)
             )
             if not pacing_ok:
                 if attempt < 2:
                     logger.warning(
-                        "Script pacing out of bounds (%d beats, %d words); regenerating for Zack-D micro-story pacing...",
+                        "Script pacing out of bounds (%d beats, %d words); regenerating for conversational storytelling pacing...",
                         len(script.beats),
                         word_count,
                     )
                     prompt = (
                         base_prompt
                         + f"\nCORRECTION REQUIRED: Your previous draft had {len(script.beats)} beats and {word_count} words. "
-                        "You MUST output 12 to 14 beats and STRICTLY 56 to 72 words TOTAL (~4-6 words per beat).\n"
+                        "You MUST output 12 to 14 beats and STRICTLY 60 to 78 words TOTAL (~4-6 words per beat).\n"
                     )
                     continue
 
