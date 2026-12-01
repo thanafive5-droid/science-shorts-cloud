@@ -61,36 +61,6 @@ def _split_into_sentences(text: str) -> list[str]:
     return merged
 
 
-def _prosody_for_sentence(
-    idx: int, total: int, sentence: str, base_rate_pct: int = 5
-) -> tuple[str, str]:
-    """Compute natural Grova/Zack-D style (rate, pitch) contour across hook -> setup -> twist -> payoff."""
-    s = sentence.strip()
-    is_question = s.endswith("?")
-    is_exclaim = s.endswith("!")
-    twist_idx = max(1, int(total * 0.55)) if total >= 4 else -1
-
-    if idx == 0:
-        # Hook: lifted curiosity inflection & slightly brisker draw-in
-        pitch_hz = 5 if is_question else 4
-        rate_pct = base_rate_pct + 2
-    elif idx == twist_idx:
-        # Turning point / twist: slightly lower pitch & measured pause-like pace to lean viewer in
-        pitch_hz = -3
-        rate_pct = base_rate_pct - 2
-    elif idx == total - 1 and total >= 2:
-        # Final payoff: warm punchy upward release
-        pitch_hz = 4 if (is_question or is_exclaim) else 3
-        rate_pct = base_rate_pct + 1
-    else:
-        pitch_hz = 2 if is_question else (1 if is_exclaim else 0)
-        rate_pct = base_rate_pct
-
-    clamped_rate = max(2, min(9, rate_pct))
-    clamped_pitch = max(-4, min(5, pitch_hz))
-    return f"{clamped_rate:+d}%", f"{clamped_pitch:+d}Hz"
-
-
 def _probe_audio_duration(audio_path: Path) -> float:
     """Measure exact audio duration in seconds using ffprobe."""
     cmd = [
@@ -128,9 +98,9 @@ def _estimate_word_timings(text: str, total_audio_sec: float) -> list[WordTiming
 
 
 FALLBACK_VOICES = (
-    "en-US-AndrewMultilingualNeural",
-    "en-US-BrianNeural",
     "en-US-AvaMultilingualNeural",
+    "en-US-AndrewMultilingualNeural",
+    "en-US-BrianMultilingualNeural",
     "en-US-EmmaMultilingualNeural",
 )
 
@@ -138,7 +108,7 @@ FALLBACK_VOICES = (
 class TTSEngine:
     """Synthesizes English voiceovers and extracts word boundaries + exact duration."""
 
-    def __init__(self, voice: str = "en-US-AndrewMultilingualNeural", rate: str = "+5%") -> None:
+    def __init__(self, voice: str = "en-US-AvaMultilingualNeural", rate: str = "+11%") -> None:
         self.voice = voice
         self.rate = rate
 
@@ -168,9 +138,9 @@ class TTSEngine:
         output_path: Path,
         voice_name: str,
         rate_str: str,
-        pitch_str: str = "+1Hz",
+        pitch_str: str = "+0Hz",
     ) -> tuple[float, list[WordTiming]]:
-        """Synthesize one text chunk via Edge TTS with WordBoundary timestamps."""
+        """Synthesize the full cohesive script in one Edge Neural pass for continuous natural intonation."""
         try:
             communicate = edge_tts.Communicate(
                 text=clean_text,
@@ -215,85 +185,45 @@ class TTSEngine:
             words = _estimate_word_timings(clean_text, actual_sec)
         return actual_sec, words
 
+    @staticmethod
+    def _derive_narrative_cues(
+        sentences: list[str], words: list[WordTiming], total_audio_sec: float
+    ) -> tuple[float, float]:
+        """Locate twist and payoff timestamps cleanly from single-pass word boundaries."""
+        if not sentences or total_audio_sec <= 0:
+            return 0.0, 0.0
+        twist_idx = max(1, int(len(sentences) * 0.55)) if len(sentences) >= 4 else -1
+        payoff_idx = len(sentences) - 1 if len(sentences) >= 2 else -1
+
+        twist_word_offset = sum(len(s.split()) for s in sentences[:twist_idx]) if twist_idx >= 0 else -1
+        payoff_word_offset = sum(len(s.split()) for s in sentences[:payoff_idx]) if payoff_idx >= 0 else -1
+
+        twist_sec = 0.0
+        payoff_sec = 0.0
+        if words:
+            if 0 <= twist_word_offset < len(words):
+                twist_sec = round(words[twist_word_offset].start_sec, 3)
+            if 0 <= payoff_word_offset < len(words):
+                payoff_sec = round(words[payoff_word_offset].start_sec, 3)
+        if twist_sec <= 0.0 and len(sentences) >= 4:
+            twist_sec = round(total_audio_sec * 0.52, 3)
+        if payoff_sec <= 0.0 and len(sentences) >= 2:
+            payoff_sec = round(total_audio_sec * 0.82, 3)
+        return twist_sec, payoff_sec
+
     @retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=2, max=6))
     async def _synthesize_with_voice(
         self, text: str, output_audio_path: Path, voice_name: str, rate: str | None = None
     ) -> TTSResult:
-        """Generate expressive multi-sentence voiceover with natural intonation contour + word timings."""
+        """Synthesize full narration in one pass so Edge Multilingual voices carry natural cross-sentence intonation."""
         effective_rate = rate or self.rate
-        m_rate = re.search(r"([+-]?\d+)", effective_rate)
-        base_rate_pct = int(m_rate.group(1)) if m_rate else 5
-
         clean_text = _smooth_narration_for_tts(text) or text
         output_audio_path.parent.mkdir(parents=True, exist_ok=True)
         sentences = _split_into_sentences(clean_text)
 
-        words: list[WordTiming] = []
-        twist_sec = 0.0
-        payoff_sec = 0.0
-        actual_audio_sec = 0.0
-        seg_paths: list[Path] = []
-
-        if len(sentences) >= 2:
-            try:
-                cursor_sec = 0.0
-                twist_idx = max(1, int(len(sentences) * 0.55)) if len(sentences) >= 4 else -1
-                for idx, sent in enumerate(sentences):
-                    seg_rate, seg_pitch = _prosody_for_sentence(idx, len(sentences), sent, base_rate_pct)
-                    seg_path = output_audio_path.parent / f"_tts_seg_{idx:02d}.mp3"
-                    seg_paths.append(seg_path)
-                    seg_dur, seg_words = await self._synthesize_single_pass(
-                        sent, seg_path, voice_name, seg_rate, seg_pitch
-                    )
-                    if idx == twist_idx:
-                        twist_sec = round(cursor_sec, 3)
-                    if idx == len(sentences) - 1:
-                        payoff_sec = round(cursor_sec, 3)
-                    for w in seg_words:
-                        words.append(
-                            WordTiming(
-                                text=w.text,
-                                start_sec=w.start_sec + cursor_sec,
-                                end_sec=w.end_sec + cursor_sec,
-                            )
-                        )
-                    cursor_sec += seg_dur
-
-                # Concatenate sentence MP3 segments seamlessly via FFmpeg filter_complex
-                ff_cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
-                for sp in seg_paths:
-                    ff_cmd.extend(["-i", str(sp)])
-                concat_in = "".join(f"[{i}:a]" for i in range(len(seg_paths)))
-                ff_cmd.extend([
-                    "-filter_complex",
-                    f"{concat_in}concat=n={len(seg_paths)}:v=0:a=1[aout]",
-                    "-map",
-                    "[aout]",
-                    "-c:a",
-                    "libmp3lame",
-                    "-b:a",
-                    "192k",
-                    str(output_audio_path),
-                ])
-                proc = subprocess.run(ff_cmd, capture_output=True, text=True)
-                if proc.returncode != 0:
-                    raise RuntimeError(f"FFmpeg TTS stitch failed: {proc.stderr.strip()}")
-                probed_sec = _probe_audio_duration(output_audio_path)
-                actual_audio_sec = max(probed_sec, cursor_sec)
-            except Exception as exc:
-                logger.warning("Multi-segment expressive TTS fallback to single pass (%s)", exc)
-                words = []
-                twist_sec = 0.0
-                payoff_sec = 0.0
-                actual_audio_sec = 0.0
-            finally:
-                for sp in seg_paths:
-                    sp.unlink(missing_ok=True)
-
-        if actual_audio_sec <= 0.0:
-            actual_audio_sec, words = await self._synthesize_single_pass(
-                clean_text, output_audio_path, voice_name, effective_rate, "+1Hz"
-            )
+        actual_audio_sec, words = await self._synthesize_single_pass(
+            clean_text, output_audio_path, voice_name, effective_rate, "+0Hz"
+        )
 
         if actual_audio_sec < 5.0:
             raise RuntimeError(f"Audio duration unexpectedly short ({actual_audio_sec:.2f}s)")
@@ -302,10 +232,12 @@ class TTSEngine:
             logger.warning("No WordBoundary events received; using proportional fallback captions")
             words = _estimate_word_timings(clean_text, actual_audio_sec)
 
-        # Add +0.30s tail pad so the final sentence finishes cleanly with tight Shorts loop energy
-        total_duration = actual_audio_sec + 0.30
+        twist_sec, payoff_sec = self._derive_narrative_cues(sentences, words, actual_audio_sec)
+
+        # Add +0.25s tail pad so the final sentence finishes cleanly with tight Shorts loop energy
+        total_duration = actual_audio_sec + 0.25
         logger.info(
-            "Synthesized TTS: voice=%s, rate=%s, segs=%d, twist=%.2fs, payoff=%.2fs, total=%.2fs, %d words -> %s",
+            "Synthesized TTS: voice=%s, rate=%s, sents=%d, twist=%.2fs, payoff=%.2fs, total=%.2fs, %d words -> %s",
             voice_name,
             effective_rate,
             max(1, len(sentences)),
