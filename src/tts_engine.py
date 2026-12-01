@@ -141,21 +141,17 @@ class TTSEngine:
         pitch_str: str = "+0Hz",
     ) -> tuple[float, list[WordTiming]]:
         """Synthesize the full cohesive script in one Edge Neural pass for continuous natural intonation."""
+        comm_kwargs = {"text": clean_text, "voice": voice_name, "rate": rate_str}
+        if pitch_str and pitch_str not in ("+0Hz", "0Hz"):
+            comm_kwargs["pitch"] = pitch_str
         try:
-            communicate = edge_tts.Communicate(
-                text=clean_text,
-                voice=voice_name,
-                rate=rate_str,
-                pitch=pitch_str,
-                boundary="WordBoundary",
-            )
+            communicate = edge_tts.Communicate(**comm_kwargs, boundary="WordBoundary")
         except TypeError:
             try:
-                communicate = edge_tts.Communicate(
-                    text=clean_text, voice=voice_name, rate=rate_str, pitch=pitch_str
-                )
+                communicate = edge_tts.Communicate(**comm_kwargs)
             except TypeError:
-                communicate = edge_tts.Communicate(text=clean_text, voice=voice_name, rate=rate_str)
+                comm_kwargs.pop("pitch", None)
+                communicate = edge_tts.Communicate(**comm_kwargs)
 
         words: list[WordTiming] = []
         audio_chunks = bytearray()
