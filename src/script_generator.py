@@ -109,6 +109,7 @@ PHENOMENON_FINGERPRINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("radioactive_mushrooms", ("chernobyl mushroom", "mushrooms feed on", "radiotrophic")),
     ("sea_slug_jellyfish", ("blue dragon", "glaucus", "sea slug eats deadly jellyfish")),
     ("soda_can_polymer", ("soda cans are not solid metal", "soda can plastic liner")),
+    ("sodium_polyacrylate", ("sodium polyacrylate", "white powder swallows", "powder drinks water", "powder turns water", "superabsorbent polymer")),
 )
 
 
@@ -295,7 +296,7 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
 {avoid_block}
 
 {adaptation_block}STRICT REQUIREMENTS:
-0. **STRICT CHANNEL NICHE LOCK**: The selected topic MUST belong 100% to **{channel.display_name}** ({channel.niche_description}). NEVER write about insects, animals, or unrelated biology on a Physics, Chemistry, Earth Science, or Astronomy channel.
+0. **STRICT CHANNEL NICHE LOCK**: The selected topic MUST belong 100% to **{channel.display_name}** ({channel.niche_description}). NEVER write about insects, animals, or unrelated biology on a Physics, Chemistry, Earth Science, or Astronomy channel. NEVER pick bland white powders or invisible gases that cannot be vividly photographed—always choose visually dramatic real-world phenomena!
 1. **Crisp Storytelling Pacing (~24–29 seconds at ~150 WPM)**: STRICTLY **60 to 78 words TOTAL** across all beats (~4–6 words per beat). NEVER exceed 84 words and NEVER write fewer than 52 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
 {hook_rule}
 3. **Chronological Cause-and-Effect Micro-Story**:
