@@ -732,6 +732,15 @@ class MediaFetcher:
         used_ids: set[str] = set(previously_used_ids or set())
         max_nasa = 0 if nasa_ratio <= 0 else max(1, round(len(working_queries) * nasa_ratio))
         nasa_count = 0
+        topic_only = video_topic.split("—")[-1].strip() if "—" in video_topic else video_topic
+        is_bio_topic = any(
+            k in f"{fallback_query} {topic_only}".lower()
+            for k in (
+                "biology", "animal", "fish", "bird", "insect", "plant", "jellyfish",
+                "octopus", "coral", "fungus", "frog", "spider", "shrimp", "snail",
+                "slime", "algae", "shark", "whale", "beetle", "organism", "wildlife", "nature",
+            )
+        )
 
         # Unified Vision-verified pipeline (1-3 API calls total per Short, targeting 50%-100% real videos):
         #   Pass 1: For every beat, find & locally validate 1 candidate (exact video -> 2-noun/fallback video -> video+photo), then run 1 check_batch
@@ -779,6 +788,7 @@ class MediaFetcher:
                         include_photos=(not videos_only),
                         photos_only=False,
                         videos_only=videos_only,
+                        include_inaturalist=is_bio_topic,
                     )
                     for vid, url, is_nasa in cands:
                         if vid in used_ids:
@@ -855,7 +865,7 @@ class MediaFetcher:
             seen_fb: set[str] = set()
             for candidate_q in [
                 *[_sanitize_search_query(q) for q in topic_fallback_queries],
-                _simplify_query(video_topic, max_terms=4) if video_topic else "",
+                _simplify_query(topic_only, max_terms=3) if topic_only else "",
                 *[_simplify_query(_sanitize_search_query(q), max_terms=2) for q in working_queries],
             ]:
                 cq = _sanitize_search_query(str(candidate_q).strip())
@@ -899,7 +909,7 @@ class MediaFetcher:
                     downloaded_fb = False
                     for fb_q in rotated_queries:
                         ov_cands = await self._search_openverse_photos(client, fb_q)
-                        inat_cands = await self._search_inaturalist_photos(client, fb_q)
+                        inat_cands = await self._search_inaturalist_photos(client, fb_q) if is_bio_topic else []
                         wp_cands = await self._search_wikipedia_images(client, fb_q)
                         wm_cands = await self._search_wikimedia_photos(client, fb_q)
                         interleaved_photos: list[tuple[str, str]] = []
@@ -960,13 +970,14 @@ class MediaFetcher:
                             break
 
                 if fb_downloads:
+                    fb_anchor_topic = f"{fallback_query} visual experiment" if fb_round == 2 else video_topic
                     if self.safety_filter is not None:
                         fb_verdicts = await asyncio.to_thread(
                             self.safety_filter.check_batch,
                             [(p, q) for _, p, q, _ in fb_downloads],
                             output_dir,
                             allow_animations=allow_animations,
-                            video_topic=video_topic,
+                            video_topic=fb_anchor_topic,
                         )
                     else:
                         fb_verdicts = [(True, "ok")] * len(fb_downloads)
@@ -1047,12 +1058,17 @@ class MediaFetcher:
         include_photos: bool = True,
         photos_only: bool = False,
         videos_only: bool = False,
+        include_inaturalist: bool = True,
     ) -> list[tuple[str, str, bool]]:
         """Return prioritized list of (vid, url, is_nasa): real videos first, then interleaved crisp science photos."""
         if photos_only and not videos_only:
             wm = [(v, u, False) for v, u in await self._search_wikimedia_photos(client, query) if v not in used_ids]
             wp = [(v, u, False) for v, u in await self._search_wikipedia_images(client, query) if v not in used_ids]
-            inat = [(v, u, False) for v, u in await self._search_inaturalist_photos(client, query) if v not in used_ids]
+            inat = (
+                [(v, u, False) for v, u in await self._search_inaturalist_photos(client, query) if v not in used_ids]
+                if include_inaturalist
+                else []
+            )
             ov = [(v, u, False) for v, u in await self._search_openverse_photos(client, query) if v not in used_ids]
             interleaved: list[tuple[str, str, bool]] = []
             max_len = max(len(wm), len(wp), len(inat), len(ov), 0)
@@ -1102,7 +1118,11 @@ class MediaFetcher:
         if include_photos and not videos_only:
             wm = [(v, u, False) for v, u in await self._search_wikimedia_photos(client, query) if v not in used_ids]
             wp = [(v, u, False) for v, u in await self._search_wikipedia_images(client, query) if v not in used_ids]
-            inat = [(v, u, False) for v, u in await self._search_inaturalist_photos(client, query) if v not in used_ids]
+            inat = (
+                [(v, u, False) for v, u in await self._search_inaturalist_photos(client, query) if v not in used_ids]
+                if include_inaturalist
+                else []
+            )
             ov = [(v, u, False) for v, u in await self._search_openverse_photos(client, query) if v not in used_ids]
             max_len = max(len(wm), len(wp), len(inat), len(ov), 0)
             for k in range(max_len):
