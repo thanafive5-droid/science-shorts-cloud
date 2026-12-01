@@ -834,12 +834,12 @@ class VideoEditor:
 
         audio_filter = (
             "[1:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,"
-            "highpass=f=75,lowpass=f=11500,"
-            "acompressor=threshold=0.1585:ratio=2.2:attack=12:release=140:makeup=1.4,"
-            "volume=1.10,asplit=2[vo_mix][vo_sc];"
+            "highpass=f=70,equalizer=f=3000:t=q:w=1.4:g=1.6,"
+            "acompressor=threshold=0.22:ratio=1.6:attack=18:release=180:makeup=1.15,"
+            "volume=1.12,asplit=2[vo_mix][vo_sc];"
             f"[2:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,lowpass=f=6500,volume={bgm_volume:.2f}[bgm_raw];"
-            "[bgm_raw][vo_sc]sidechaincompress=threshold=0.04:ratio=3.8:attack=22:release=260[bgm_ducked];"
-            "[3:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.46[sfx_clean];"
+            "[bgm_raw][vo_sc]sidechaincompress=threshold=0.04:ratio=3.5:attack=22:release=260[bgm_ducked];"
+            "[3:a]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.45[sfx_clean];"
             "[vo_mix][bgm_ducked][sfx_clean]amix=inputs=3:duration=first:normalize=0:dropout_transition=2,"
             "alimiter=limit=0.92:attack=5:release=60[aout]"
         )
