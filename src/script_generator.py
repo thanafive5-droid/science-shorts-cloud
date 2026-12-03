@@ -282,9 +282,9 @@ class ScriptGenerator:
         desc_tags = " ".join([*chosen_tags, "#shorts"])
 
         system_instruction = (
-            "You are an elite viral Science Shorts storyteller (blending vt.physics & Zack D. Films' natural conversational delivery). "
-            "You write casual, engaging, brisk English micro-stories (~24 to 29 seconds long, 60 to 78 words TOTAL) "
-            "split across 12 to 14 rapid visual beats (~1.5 to 2.3 seconds per cut), with human spoken rhythm and zero textbook stiffness."
+            "You are an elite viral Science Shorts storyteller (exact vt.physics conversational storytelling style). "
+            "You write casual, witty, gripping English stories (~42 to 52 seconds long, 100 to 128 words TOTAL) "
+            "split across 15 to 17 visual beats (~2.0 to 3.2 seconds per cut), with natural spoken rhythm and zero textbook stiffness."
         )
 
         base_prompt = f"""
@@ -297,14 +297,14 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
 
 {adaptation_block}STRICT REQUIREMENTS:
 0. **STRICT CHANNEL NICHE LOCK**: The selected topic MUST belong 100% to **{channel.display_name}** ({channel.niche_description}). NEVER write about insects, animals, or unrelated biology on a Physics, Chemistry, Earth Science, or Astronomy channel. NEVER pick bland white powders or invisible gases that cannot be vividly photographed—always choose visually dramatic real-world phenomena!
-1. **Crisp Storytelling Pacing (~24–29 seconds at ~150 WPM)**: STRICTLY **60 to 78 words TOTAL** across all beats (~4–6 words per beat). NEVER exceed 84 words and NEVER write fewer than 52 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
+1. **vt.physics Storytelling Pacing (~42–52 seconds at ~150 WPM)**: STRICTLY **100 to 128 words TOTAL** across all beats (~6–8 words per beat). NEVER exceed 135 words and NEVER write fewer than 88 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
 {hook_rule}
-3. **Chronological Cause-and-Effect Micro-Story**:
-   - Tell one complete chronological micro-story (**Setup → Escalation → Surprising Real Mechanism → Clean Payoff**) where every line moves the real action forward.
-   - Around Beat 7 (~second 12), ask ONE short **genuine curiosity question (`?`)** or deliver a sharp conversational turn (`"So, where does that energy go?"`, `"Wait, how does that even work?"`, `"But after scientists looked closer,"`) so the narrator's voice naturally lifts with real human intonation! End Beats 12–14 with an unforgettable scientific payoff or clever final thought—NOT vague filler.
-4. **12 to 14 Rapid Visual Beats WITH CONVERSATIONAL HUMAN INTONATION (`vt.physics` style)**:
-   - **SPOKEN STORYTELLING RULE (NO TEXTBOOK ROBOT TEXT!)**: Write **5 to 7 crisp, natural spoken sentences** as if telling a fascinating story out loud to a smart friend:
-     - Use natural spoken sentence connectors like `"And as it turns out,"`, `"So..."`, `"But..."`, `"And now..."`, `"The wild part is,"` and natural contractions (`it's`, `doesn't`, `they're`, `couldn't`).
+3. **Investigative Cause-and-Effect Story Arc (`vt.physics` style)**:
+   - Tell one complete chronological story: **Surprising Hook → Origin / Backstory → Mind-Bending Scale Comparison → Curiosity Question (`?`) → Investigation / Twist → Reveal → Wry or Clever Closing Thought** (like `"Yeah, it couldn't have been further off."`).
+   - Around Beat 8 (~second 22), ask ONE short **genuine curiosity question (`?`)** (e.g., `"So, where is the rest of it going?"`, `"Wait, how does that even happen?"`) so the narrator's voice naturally lifts with real human intonation!
+4. **15 to 17 Visual Beats WITH CONVERSATIONAL HUMAN INTONATION (`vt.physics` style)**:
+   - **SPOKEN STORYTELLING RULE (NO TEXTBOOK ROBOT TEXT!)**: Write **7 to 10 crisp, natural spoken sentences** as if telling an unbelievable true story out loud to a friend:
+     - Use natural spoken sentence connectors like `"And as the story goes,"`, `"So..."`, `"But..."`, `"And now..."`, `"After some digging,"` and natural contractions (`it's`, `doesn't`, `they're`, `couldn't`).
      - Place commas (`, `) at natural speaking pauses and include at least **1 real question (`?`)** so Neural TTS creates natural rising and falling pitch contours!
      - **STRICTLY BAN robotic participial pile-ups** (`"..., hiding deep within..."`, `"..., forming a perfect..."`, `"..., harvesting sugar..."`, `"..., fueling its own..."`, `"..., thriving on..."`). Always use simple, punchy Subject + Verb sentences instead!
      - NEVER put a period (`.`) at the end of every beat, NEVER use em-dashes (`—`), and NEVER use ellipses (`...`).
@@ -458,21 +458,21 @@ Return ONLY valid JSON matching this exact schema:
                     continue
 
             pacing_ok = (
-                (50 <= word_count <= 88 and len(script.beats) >= 10)
+                (88 <= word_count <= 138 and len(script.beats) >= 13)
                 if attempt == 0
-                else (45 <= word_count <= 92 and len(script.beats) >= 9)
+                else (75 <= word_count <= 145 and len(script.beats) >= 11)
             )
             if not pacing_ok:
                 if attempt < 2:
                     logger.warning(
-                        "Script pacing out of bounds (%d beats, %d words); regenerating for conversational storytelling pacing...",
+                        "Script pacing out of bounds (%d beats, %d words); regenerating for vt.physics storytelling pacing...",
                         len(script.beats),
                         word_count,
                     )
                     prompt = (
                         base_prompt
                         + f"\nCORRECTION REQUIRED: Your previous draft had {len(script.beats)} beats and {word_count} words. "
-                        "You MUST output 12 to 14 beats and STRICTLY 60 to 78 words TOTAL (~4-6 words per beat).\n"
+                        "You MUST output 15 to 17 beats and STRICTLY 100 to 128 words TOTAL (~6-8 words per beat).\n"
                     )
                     continue
 
