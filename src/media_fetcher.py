@@ -106,7 +106,9 @@ VIDEO_NOISE_WORDS = (
     "boat", "car", "auto_show", "autoshow", "airplane", "cockpit", "siren",
     "classroom", "traffic", "train", "bus", "truck", "harbor", "beach",
     "vacation", "wedding", "concert", "parade", "football", "soccer",
-    "basketball", "highway", "parking", "lawn", "dig",
+    "basketball", "highway", "parking", "lawn", "dig", "asl", "sign_language",
+    "meeting", "guitar", "pedal", "sailboat", "playground", "194", "195", "196",
+    "weather_map", "satellite_view",
 )
 
 QUERY_STRIP_WORDS = frozenset({
@@ -891,7 +893,7 @@ class MediaFetcher:
                 if fb_round == 0:
                     active_pool = list(topic_fb_pool) or list(channel_fb_pool)
                 elif fb_round == 1:
-                    active_pool = list(dict.fromkeys([*topic_fb_pool, *channel_fb_pool]))
+                    active_pool = list(topic_fb_pool) or list(channel_fb_pool)
                 else:
                     active_pool = list(dict.fromkeys([*channel_fb_pool, *topic_fb_pool]))
                 if not active_pool:
@@ -993,6 +995,10 @@ class MediaFetcher:
 
         # Beat 0 (Cover / Opening Hook) protection: prefer a primary real video at position 0, else first primary clip
         ordered_items = [item for item in chosen if item is not None]
+        topic_video_items = [item for item in ordered_items if item[0].suffix.lower() in video_exts]
+        if len(topic_video_items) >= max(min_required, 10):
+            # Auto 100% Video Mode when >=10 strictly on-topic real videos were found
+            ordered_items = topic_video_items
         if ordered_items:
             first_is_primary_video = ordered_items[0][3] and (ordered_items[0][0].suffix.lower() in video_exts)
             if not first_is_primary_video:
