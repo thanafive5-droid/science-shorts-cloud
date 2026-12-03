@@ -28,10 +28,10 @@ except ZoneInfoNotFoundError:
 
 
 def _jitter_tts_rate(base_rate: str) -> str:
-    """Gently vary speech rate (+-1%) within crisp conversational storytelling bounds (+9% to +14%)."""
+    """Gently vary speech rate (+-1%) within vt.physics conversational cadence (+10% to +13%)."""
     m = re.search(r"([+-]?\d+)", base_rate)
     base_val = int(m.group(1)) if m else 11
-    varied = max(9, min(14, base_val + random.SystemRandom().randint(-1, 1)))
+    varied = max(10, min(13, base_val + random.SystemRandom().randint(-1, 1)))
     return f"{varied:+d}%"
 
 
