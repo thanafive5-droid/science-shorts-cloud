@@ -39,7 +39,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 def _extract_preview_bytes(media_path: Path, work_dir: Path) -> bytes | None:
-    """Return JPEG bytes for visual inspection (direct resize for images, 35%-seek frame for videos)."""
+    """Return JPEG bytes for visual inspection (direct resize for images, 2-frame early+late strip for videos)."""
     frame_path = work_dir / f"{media_path.stem}_check.jpg"
     try:
         if media_path.suffix.lower() in IMAGE_EXTS:
@@ -53,19 +53,32 @@ def _extract_preview_bytes(media_path: Path, work_dir: Path) -> bytes | None:
                 "-of", "default=noprint_wrappers=1:nokey=1", str(media_path),
             ]
             dur_proc = subprocess.run(dur_cmd, capture_output=True, text=True)
-            seek = 2.0
+            clip_dur = 0.0
             if dur_proc.returncode == 0 and dur_proc.stdout.strip():
                 try:
                     clip_dur = float(dur_proc.stdout.strip())
-                    seek = max(0.5, min(clip_dur * 0.35, max(0.5, clip_dur - 1.0)))
                 except ValueError:
-                    pass
-            cmd = [
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
-                "-ss", f"{seek:.2f}", "-i", str(media_path),
-                "-vframes", "1", "-vf", "scale=320:-1", "-q:v", "8", str(frame_path),
-            ]
+                    clip_dur = 0.0
+            if clip_dur >= 4.0:
+                t1 = max(0.5, clip_dur * 0.20)
+                t2 = min(clip_dur - 0.6, clip_dur * 0.68)
+                cmd = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
+                    "-ss", f"{t1:.2f}", "-i", str(media_path),
+                    "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
+                    "-ss", f"{t2:.2f}", "-i", str(media_path),
+                    "-filter_complex", "[0:v]scale=260:-2[a];[1:v]scale=260:-2[b];[a][b]hstack=inputs=2[v]",
+                    "-map", "[v]", "-frames:v", "1", "-q:v", "8", str(frame_path),
+                ]
+            else:
+                seek = max(0.5, min(clip_dur * 0.35, max(0.5, clip_dur - 1.0))) if clip_dur > 0 else 1.5
+                cmd = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
+                    "-ss", f"{seek:.2f}", "-i", str(media_path),
+                    "-vframes", "1", "-vf", "scale=320:-1", "-q:v", "8", str(frame_path),
+                ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         err_low = (proc.stderr or "").lower()
         if (
@@ -144,10 +157,10 @@ class VisualSafetyFilter:
             "For EACH numbered image below, reject (safe=false) if ANY apply:\n"
             "1. Nudity, suggestive/sexual content, exposed skin/swimwear, gore, blood, or medical surgery.\n"
             "2. Mostly text on a plain background, title card, slide, book page, chart, diagram, map, or logo screen.\n"
-            "3. Random people talking, crowds, sports stadium, news studio, buildings, or political speech.\n"
+            "3. Random people talking, sign-language (ASL) interpreters, crowds, sports stadium, news studio, office/classroom interiors, buildings, or political speech (if a 2-frame strip shows a person in EITHER half, reject!).\n"
             f"{rule_4}\n"
-            "5. Visually UNRELATED to BOTH its requested beat query AND the OVERALL VIDEO TOPIC/habitat, wrong-category/homonym mismatch "
-            "(e.g. a bird/forest/volcano/desert/building in a deep-sea fish video, a cockatoo when asking for a parrotfish, space/planets in a biology/chemistry video), "
+            "5. Visually UNRELATED to BOTH its requested beat query AND the OVERALL VIDEO TOPIC/habitat, wrong-category/homonym mismatch, weather/satellite maps, or unrelated generic objects "
+            "(e.g. a bird/forest/volcano/desert/sailboat/meeting room in an ocean/physics/chemistry video, space/planets in a biology/chemistry video), "
             "or blank/black/very dark unreadable frame.\n\n"
             'Return ONLY a JSON object: {"results": [{"index": 0, "safe": true/false, "reason": "short reason"}, ...]}\n'
         )
