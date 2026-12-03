@@ -105,8 +105,8 @@ class ShortsPipeline:
             try:
                 recent_topics = list(
                     dict.fromkeys([
-                        *self.db.get_recent_topics(channel_id, limit=80),
-                        *self.db.get_recent_topics_all(limit=100),
+                        *self.db.get_recent_topics(channel_id, limit=100),
+                        *self.db.get_recent_topics_all(limit=150),
                     ])
                 )
                 script = await asyncio.to_thread(self.script_gen.generate, channel, recent_topics)
@@ -121,7 +121,7 @@ class ShortsPipeline:
                 )
 
                 queries = [beat.search_query for beat in script.beats]
-                past_clips = self.db.get_recent_clip_ids(channel_id, limit=500)
+                past_clips = self.db.get_recent_clip_ids(channel_id, limit=800)
                 raw_clips, used_clip_ids = await self.media.fetch_clips_for_beats(
                     queries=queries,
                     output_dir=job_dir / "clips",
