@@ -121,7 +121,7 @@ class ShortsPipeline:
                 )
 
                 queries = [beat.search_query for beat in script.beats]
-                past_clips = self.db.get_recent_clip_ids(channel_id, limit=800)
+                past_clips = self.db.get_recent_clip_ids(channel_id, limit=200)
                 raw_clips, used_clip_ids = await self.media.fetch_clips_for_beats(
                     queries=queries,
                     output_dir=job_dir / "clips",
