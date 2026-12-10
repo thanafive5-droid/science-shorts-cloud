@@ -282,9 +282,9 @@ class ScriptGenerator:
         desc_tags = " ".join([*chosen_tags, "#shorts"])
 
         system_instruction = (
-            "You are an elite viral Science Shorts storyteller (exact vt.physics conversational storytelling style). "
-            "You write casual, witty, gripping English stories (~42 to 52 seconds long, 100 to 128 words TOTAL) "
-            "split across 15 to 17 visual beats (~2.0 to 3.2 seconds per cut), with natural spoken rhythm and zero textbook stiffness."
+            "You are an elite viral Science Shorts storyteller (vt.physics conversational delivery + tight Shorts retention). "
+            "You write casual, witty, gripping English stories (~25 to 34 seconds long, 68 to 90 words TOTAL) "
+            "split across 13 to 15 rapid visual beats (~1.5 to 2.4 seconds per cut), with natural spoken rhythm and zero textbook stiffness."
         )
 
         base_prompt = f"""
@@ -297,12 +297,12 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
 
 {adaptation_block}STRICT REQUIREMENTS:
 0. **STRICT CHANNEL NICHE LOCK**: The selected topic MUST belong 100% to **{channel.display_name}** ({channel.niche_description}). NEVER write about insects, animals, or unrelated biology on a Physics, Chemistry, Earth Science, or Astronomy channel. NEVER pick bland white powders, invisible gases, or obscure niche subjects lacking real footage—always choose visually dramatic phenomena with abundant real-world photography/video (volcanoes, lightning, crystals, liquid metals, ocean predators, glowing algae, magnets, nebulae)!
-1. **vt.physics Storytelling Pacing (~42–52 seconds at ~150 WPM)**: STRICTLY **100 to 128 words TOTAL** across all beats (~6–8 words per beat). NEVER exceed 135 words and NEVER write fewer than 88 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
+1. **High-Retention Shorts Pacing (~25–34 seconds at ~150 WPM)**: STRICTLY **68 to 90 words TOTAL** across all beats (~5–6 words per beat). NEVER exceed 96 words and NEVER write fewer than 60 words. Zero fluff, zero hype screaming, zero "like and subscribe" begging.
 {hook_rule}
 3. **Investigative Cause-and-Effect Story Arc (`vt.physics` style)**:
    - Tell one complete chronological story: **Surprising Hook → Origin / Backstory → Mind-Bending Scale Comparison → Curiosity Question (`?`) → Investigation / Twist → Reveal → Wry or Clever Closing Thought** (like `"Yeah, it couldn't have been further off."`).
-   - Around Beat 8 (~second 22), ask ONE short **genuine curiosity question (`?`)** (e.g., `"So, where is the rest of it going?"`, `"Wait, how does that even happen?"`) so the narrator's voice naturally lifts with real human intonation!
-4. **15 to 17 Visual Beats WITH CONVERSATIONAL HUMAN INTONATION (`vt.physics` style)**:
+   - Around Beat 7 (~second 14), ask ONE short **genuine curiosity question (`?`)** (e.g., `"So, where is the rest of it going?"`, `"Wait, how does that even happen?"`) so the narrator's voice naturally lifts with real human intonation!
+4. **13 to 15 Visual Beats WITH CONVERSATIONAL HUMAN INTONATION (`vt.physics` style)**:
    - **SPOKEN STORYTELLING RULE (NO TEXTBOOK ROBOT TEXT!)**: Write **7 to 10 crisp, natural spoken sentences** as if telling an unbelievable true story out loud to a friend:
      - Use natural spoken sentence connectors like `"And as the story goes,"`, `"So..."`, `"But..."`, `"And now..."`, `"After some digging,"` and natural contractions (`it's`, `doesn't`, `they're`, `couldn't`).
      - Place commas (`, `) at natural speaking pauses and include at least **1 real question (`?`)** so Neural TTS creates natural rising and falling pitch contours!
@@ -458,21 +458,21 @@ Return ONLY valid JSON matching this exact schema:
                     continue
 
             pacing_ok = (
-                (88 <= word_count <= 138 and len(script.beats) >= 13)
+                (58 <= word_count <= 96 and len(script.beats) >= 11)
                 if attempt == 0
-                else (75 <= word_count <= 145 and len(script.beats) >= 11)
+                else (50 <= word_count <= 102 and len(script.beats) >= 9)
             )
             if not pacing_ok:
                 if attempt < 2:
                     logger.warning(
-                        "Script pacing out of bounds (%d beats, %d words); regenerating for vt.physics storytelling pacing...",
+                        "Script pacing out of bounds (%d beats, %d words); regenerating for high-retention Shorts pacing...",
                         len(script.beats),
                         word_count,
                     )
                     prompt = (
                         base_prompt
                         + f"\nCORRECTION REQUIRED: Your previous draft had {len(script.beats)} beats and {word_count} words. "
-                        "You MUST output 15 to 17 beats and STRICTLY 100 to 128 words TOTAL (~6-8 words per beat).\n"
+                        "You MUST output 13 to 15 beats and STRICTLY 68 to 90 words TOTAL (~5-6 words per beat).\n"
                     )
                     continue
 
