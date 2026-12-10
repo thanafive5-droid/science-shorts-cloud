@@ -38,7 +38,7 @@ def _is_valid_media_file(path: Path) -> bool:
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-err_detect", "ignore_err", "-fflags", "+discardcorrupt+genpts",
-                "-i", str(path), "-t", "1.5", "-an", "-f", "null", "-",
+                "-i", str(path), "-map", "0:v:0", "-t", "1.5", "-an", "-f", "null", "-",
             ],
             capture_output=True,
             text=True,
