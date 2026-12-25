@@ -5,6 +5,7 @@ import logging
 import math
 import random
 import subprocess
+import textwrap
 import wave
 from pathlib import Path
 from src.tts_engine import TTSResult, WordTiming
@@ -24,8 +25,10 @@ def _format_ass_time(seconds: float) -> str:
     return f"{hrs}:{mins:02d}:{secs:02d}.{centis:02d}"
 
 
-def build_ass_subtitles(words: list[WordTiming], ass_path: Path) -> Path:
-    """Group words into character-bounded kinetic highlight captions with 4 rotated themes."""
+def build_ass_subtitles(
+    words: list[WordTiming], ass_path: Path, hook_title: str = ""
+) -> Path:
+    """Group words into kinetic highlight captions + optional 2.4s upper-third HookTitle banner."""
     accent_color, margin_v = random.SystemRandom().choice([
         ("&H0000FFFF", 400),  # Bright Yellow highlight
         ("&H00FFFF00", 435),  # Electric Cyan highlight
@@ -41,11 +44,19 @@ WrapStyle: 0
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,DejaVu Sans,62,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,100,130,{margin_v},1
+Style: HookTitle,DejaVu Sans,52,{accent_color},&H00FFFFFF,&H00000000,&HB8000000,-1,0,0,0,100,100,0,0,3,14,0,8,90,90,230,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
+    clean_hook = " ".join(str(hook_title or "").replace("{", "").replace("}", "").split())
+    if clean_hook:
+        wrapped = textwrap.wrap(clean_hook.upper(), width=24)[:2]
+        hook_text = r"\N".join(wrapped)
+        lines.append(
+            f"Dialogue: 1,0:00:00.00,0:00:02.45,HookTitle,,0,0,0,,{{\\fad(80,180)}}{hook_text}\n"
+        )
     groups: list[list[WordTiming]] = []
     current: list[WordTiming] = []
     current_len = 0
@@ -693,16 +704,17 @@ class VideoEditor:
         cut_max_sec: float = 2.5,
         bgm_volume: float = 0.25,
         bgm_mood: str = "sleek_documentary",
+        hook_title: str = "",
     ) -> Path:
-        """Trim each clip once (zero repeats), concat, burn captions, and mux voiceover."""
+        """Trim each clip once (zero repeats), concat, burn captions + hook title, and mux voiceover."""
         raw_clips = list(dict.fromkeys(raw_clips))
         if not raw_clips:
             raise ValueError("No raw clips provided to render_short")
 
         vcodec, vcodec_flags = _detect_video_encoder()
 
-        # Add +0.25s video buffer beyond TTS duration so the ending finishes cleanly with fast loop replay
-        total_dur = tts_result.duration_sec + 0.25
+        # Tight +0.08s video buffer so YouTube Shorts snaps seamlessly back into 0:00 loop replay
+        total_dur = tts_result.duration_sec + 0.08
         max_possible_clips = max(1, int(total_dur // max(0.5, cut_min_sec)))
         if len(raw_clips) > max_possible_clips:
             raw_clips = raw_clips[:max_possible_clips]
@@ -819,8 +831,10 @@ class VideoEditor:
             ]
         )
 
-        # 3. Burn in dynamic Shorts subtitles + mix voiceover, synced micro-SFX, and ducked documentary BGM
-        ass_path = build_ass_subtitles(tts_result.words, work_dir / "captions.ass")
+        # 3. Burn in dynamic Shorts subtitles + opening hook title + mix voiceover, SFX, and ducked BGM
+        ass_path = build_ass_subtitles(
+            tts_result.words, work_dir / "captions.ass", hook_title=hook_title
+        )
         ass_escaped = ass_path.as_posix().replace(":", "\\:")
         bgm_path = _generate_ambient_bgm(total_dur, work_dir / "bgm.wav", mood=bgm_mood)
         actual_cut_durs = [d for _, _, _, d, _ in valid_segments]
@@ -844,6 +858,12 @@ class VideoEditor:
             "alimiter=limit=0.92:attack=5:release=60[aout]"
         )
 
+        final_vf = (
+            f"vignette=angle=PI/7,"
+            f"drawbox=x=0:y=0:w='iw*min(1,t/{max(1.0, total_dur):.2f})':h=6:color=0xFFD400@0.85:t=fill,"
+            f"ass='{ass_escaped}'"
+        )
+
         _run_ffmpeg(
             [
                 "-i",
@@ -855,7 +875,7 @@ class VideoEditor:
                 "-i",
                 str(sfx_path),
                 "-vf",
-                f"ass='{ass_escaped}'",
+                final_vf,
                 "-filter_complex",
                 audio_filter,
                 "-map",
