@@ -1,8 +1,10 @@
 name: Science Shorts Cloud Factory (24/day)
 
 on:
-  # Primary 24/7 exact-time scheduler runs on Railway Cloud (03:00, 07:00, 11:00, 15:00, 19:00, 23:00 ICT).
-  # Keep workflow_dispatch here for manual backup runs on GitHub Actions.
+  # Built-in token-free schedule every 4h (00:06, 04:06, 08:06, 12:06, 16:06, 20:06 ICT) so posting never stops on PAT expiry
+  schedule:
+    - cron: "6 1,5,9,13,17,21 * * *"
+  # Manual / external trigger backup
   workflow_dispatch:
     inputs:
       channel:
