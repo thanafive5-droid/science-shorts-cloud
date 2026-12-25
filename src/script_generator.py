@@ -314,11 +314,12 @@ TOPICS & PUBLISHED TITLES ALREADY USED (DO NOT REPEAT OR RE-ANGLE THESE):
      - BAD: `"chemical structure diagram"`, `"molecular network illustration"`, `"invisible force field"`, `"amazing chemistry"`.
    - **CRITICAL `topic_fallback_queries`**: Provide **5 to 6 crisp scientific backup search queries** STRICTLY within the exact same organism/material/habitat (zero off-topic habitats!).
 5. **Scientific Accuracy**: 100% real peer-reviewed facts, numbers, and units. Zero myths or hallucinations.
+   - **LOOPABLE ENDING**: Make the final 2 beats land as a fast, punchy reveal that loops smoothly back to Beat 1—no slow fade-out or filler goodbye!
 6. **Metadata, Music Style (`bgm_mood`) & Engagement Comment (`comment_prompt`)**:
-   - `title`: Crisp natural Title Case YouTube Shorts title under 62 chars — **NO `#shorts` or hashtags in title**. NEVER end with "Explained", NEVER start with "The Physics of..." or "It...". MUST be 100% distinct from every title in the avoid list above!
+   - `title`: Crisp Title Case YouTube Shorts hook **under 52 chars** (so mobile Shorts never truncates it!) — **NO `#shorts` or hashtags in title**. Require a **visceral paradox, danger, or counter-intuitive twist** (like `"Why This Metal Thrives In Boiling Acid"` or `"This Lizard Doesn't Change Color To Hide"`). NEVER write bland factual statements like `"X Is Real"` or `"X Is Not Actually Y"`, NEVER end with `"Explained"`, NEVER start with `"The Physics of..."` or `"It..."`. MUST be 100% distinct from every title in the avoid list above!
    - `description`: 1–2 concise natural sentences + hashtags: {desc_tags}
    - `tags`: 6-10 relevant SEO keywords
-   - `comment_prompt`: One friendly, curious starter comment (under 110 chars, zero spam/links/subscribe begging) asking viewers a fun question or what extreme phenomenon they want covered next.
+   - `comment_prompt`: One **binary debate or brave-choice poll question** (under 100 chars, zero spam/links/subscribe begging) that sparks fast comments, e.g., `"Would you touch this if it felt room temperature? Yes or No?"` or `"Team Nature or Team Lab on this one?"`.
    - `bgm_mood`: Choose the SINGLE clean documentary music style that best fits THIS story:
      - `"curious_pizzicato"`: quirky animals, chemistry surprises, unexpected mechanical reveals (plucked strings + crisp mallets)
      - `"suspense_underscore"`: predators, volcanoes, deep-sea danger, high-stakes survival (tense cello + muted pulse)
