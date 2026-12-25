@@ -132,7 +132,7 @@ class ShortsPipeline:
                     previously_used_ids=past_clips,
                     video_topic=f"{script.title} — {script.topic}",
                     topic_fallback_queries=script.topic_fallback_queries,
-                    target_duration_sec=tts_result.duration_sec + 0.25,
+                    target_duration_sec=tts_result.duration_sec + 0.08,
                     cut_max_sec=channel.cut_max_sec,
                 )
 
@@ -147,6 +147,7 @@ class ShortsPipeline:
                     channel.cut_max_sec,
                     channel.bgm_volume,
                     script.bgm_mood,
+                    script.title,
                 )
 
                 creds = self.settings.get_youtube_credentials(channel_id)
