@@ -230,8 +230,8 @@ class TTSEngine:
 
         twist_sec, payoff_sec = self._derive_narrative_cues(sentences, words, actual_audio_sec)
 
-        # Add +0.25s tail pad so the final sentence finishes cleanly with tight Shorts loop energy
-        total_duration = actual_audio_sec + 0.25
+        # Tight +0.05s tail pad so the ending snaps seamlessly into YouTube Shorts loop replay
+        total_duration = actual_audio_sec + 0.05
         logger.info(
             "Synthesized TTS: voice=%s, rate=%s, sents=%d, twist=%.2fs, payoff=%.2fs, total=%.2fs, %d words -> %s",
             voice_name,
