@@ -881,7 +881,8 @@ class MediaFetcher:
                 if q and q.lower() not in seen_fb
             ]
 
-            for fb_round in range(3):
+            min_unique = min(len(working_queries), 5)
+            for fb_round in range(4):
                 if not any(c is None for c in chosen):
                     break
                 current_ready = sum(1 for c in chosen if c is not None)
@@ -889,13 +890,22 @@ class MediaFetcher:
                     break
                 if fb_round == 2 and current_ready >= min_required:
                     break
+                if fb_round == 3 and current_ready >= min_unique:
+                    break
 
-                if fb_round == 0:
+                if fb_round in (0, 1):
                     active_pool = list(topic_fb_pool) or list(channel_fb_pool)
-                elif fb_round == 1:
-                    active_pool = list(topic_fb_pool) or list(channel_fb_pool)
-                else:
+                elif fb_round == 2:
                     active_pool = list(dict.fromkeys([*channel_fb_pool, *topic_fb_pool]))
+                else:
+                    active_pool = list(dict.fromkeys([
+                        *channel_fb_pool,
+                        "science laboratory glass",
+                        "crystal mineral macro",
+                        "prism light spectrum",
+                        "liquid droplets macro",
+                        *topic_fb_pool,
+                    ]))
                 if not active_pool:
                     break
 
@@ -903,11 +913,12 @@ class MediaFetcher:
                 ready_items = [c for c in chosen if c is not None]
                 cur_vid_cnt = sum(1 for p, _, _, _ in ready_items if p.suffix.lower() in video_exts)
                 need_more_video = (not ready_items) or (cur_vid_cnt * 2 < len(ready_items))
+                query_limit = len(active_pool) if fb_round >= 2 else 4
                 for idx, item in enumerate(chosen):
                     if item is not None:
                         continue
                     offset = (idx + fb_round * 2) % len(active_pool)
-                    rotated_queries = (active_pool[offset:] + active_pool[:offset])[:4]
+                    rotated_queries = (active_pool[offset:] + active_pool[:offset])[:query_limit]
                     downloaded_fb = False
                     for fb_q in rotated_queries:
                         ov_cands = await self._search_openverse_photos(client, fb_q)
@@ -929,7 +940,11 @@ class MediaFetcher:
                                     interleaved_photos.append(wm_cands[k])
                             if nasa_count < max_nasa:
                                 interleaved_photos.extend(await self._search_nasa_images(client, fb_q))
-                            cand_stream = interleaved_photos
+                            if fb_round == 3:
+                                wm_vid_cands = await self._search_wikimedia_videos_smart(client, fb_q, used_ids)
+                                cand_stream = [*interleaved_photos, *wm_vid_cands]
+                            else:
+                                cand_stream = interleaved_photos
                         else:
                             max_len = max(len(wm_cands), len(wp_cands), len(inat_cands), len(ov_cands), 0)
                             for k in range(max_len):
@@ -972,7 +987,9 @@ class MediaFetcher:
                             break
 
                 if fb_downloads:
-                    fb_anchor_topic = f"{fallback_query} visual experiment" if fb_round == 2 else video_topic
+                    fb_anchor_topic = (
+                        f"{fallback_query} visual experiment" if fb_round >= 2 else video_topic
+                    )
                     if self.safety_filter is not None:
                         fb_verdicts = await asyncio.to_thread(
                             self.safety_filter.check_batch,
